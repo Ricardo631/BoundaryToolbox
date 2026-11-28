@@ -147,6 +147,12 @@ function inspectRoom(receipt, readTable, time, selection) {
 
 const readPlaylistRoom = roomReader(__dirname);
 
+// 原版按语言取 DT_GameModePlotImageConfig 的行名；随机难度没有专属难度图。
+function pveArtwork(mode = 'PVEBG') {
+  const localized = key => [{ zh: key }, { en: key }];
+  return { PlotImage: localized(mode), LargePlotImage: localized('PVEBG') };
+}
+
 function withPvePlaylists(base, table, readRoom = readPlaylistRoom) {
   const existing = base.PVE ?? [];
   if (!Array.isArray(existing)) throw new Error('Expected a PVE playlist array');
@@ -168,7 +174,7 @@ function withPvePlaylists(base, table, readRoom = readPlaylistRoom) {
       BigTitle: [{ zh: chineseTitles[index] }, { en: mode.title }],
       Description: [{ zh: '消灭所有敌人。' }, { en: mode.description }],
       BigDescription: [{ zh: '消灭所有敌人。' }, { en: mode.description }],
-      SecondaryDescription: [], PlotImage: [], LargePlotImage: [],
+      SecondaryDescription: [], ...pveArtwork(mode.id),
       GameModeList: [mode.id], bHasFilter: false, bIsLive: true,
       Priority: difficulties.length - index,
       StartTime: 0, StopTime: 0,
@@ -179,10 +185,11 @@ function withPvePlaylists(base, table, readRoom = readPlaylistRoom) {
     return { ...base, PVE: [native || additions[0], ...existing.filter(item => !isNative(item))] };
   }
   if (selectablePool(receipt, Date.now())) {
-    const cards = nextCards(table).map(({id,title}, i) => {
+    const cards = nextCards(table).map(({id,title,pairs}, i) => {
       const labels = [{zh: title}, {en: id.slice(nextPrefix.length).replaceAll('_', ' / ')}];
       return { Name:id, Title:labels, BigTitle:labels, Description:labels, BigDescription:labels,
-        SecondaryDescription:[], PlotImage:[], LargePlotImage:[], GameModeList:[id], bHasFilter:false,
+        SecondaryDescription:[], ...pveArtwork(pairs.length === 1 ? pairs[0].mode : undefined),
+        GameModeList:[id], bHasFilter:false,
         bIsLive:true, Priority:-100+i, StartTime:0, StopTime:0 };
     });
     const reserved = new Set(cards.map(card => card.Name));

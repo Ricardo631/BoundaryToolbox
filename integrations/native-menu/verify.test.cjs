@@ -177,6 +177,13 @@ test('next-match cards are local, idempotent and restricted to seven retail assi
   assert.deepEqual(withPvePlaylists(catalog, table, () => lease), catalog);
   assert.equal(catalog.PVE.length, 13);
   assert.equal(catalog.PVP, base.PVP);
+  // 检查玩家所选难度与原版图片行对应，随机难度不借用某一档的头盔。
+  for (const row of catalog.PVE) {
+    const match = /^(?:Rush_PVE_|BRT_NEXT_)(Easy|Normal|Hard)(?:_|$)/.exec(row.Name);
+    const small = match ? 'Rush_PVE_' + match[1] : 'PVEBG';
+    assert.deepEqual(row.PlotImage, [{zh:small},{en:small}], row.Name);
+    assert.deepEqual(row.LargePlotImage, [{zh:'PVEBG'},{en:'PVEBG'}], row.Name);
+  }
   const all = require('./native-menu.cjs').nextCards(table)[0];
   assert.equal(all.id, 'BRT_NEXT_Any');
   assert.equal(new Set(all.pairs.map(p => p.mode + '/' + p.map)).size, 7);
