@@ -2,7 +2,7 @@
 
 BRT 是为 Steam《边境》（Boundary）玩家制作的非官方 Windows 工具箱。它把社区组件安装、本机开房和原版大厅连在一起：你可以在大厅里选干员、调整配装，再用这套配装进入本机人机对局。压缩包不含游戏本体，需要先用拥有《边境》的 Steam 账号安装游戏。
 
-**[下载 Windows x64 玩家工具箱（ZIP，19.20.43 预览版）](https://github.com/teacateet/BoundaryToolbox/releases/download/v19.20.43/BRT-19.20.43-preview-win64.zip)** · [版本说明与校验值](https://github.com/teacateet/BoundaryToolbox/releases/tag/v19.20.43) · [玩家指南](docs/PLAYER_GUIDE.md) · [全部玩家版本](https://github.com/teacateet/BoundaryToolbox/releases)
+**[下载 Windows x64 玩家工具箱（ZIP，19.20.44 预览版）](https://github.com/teacateet/BoundaryToolbox/releases/download/v19.20.44/BRT-19.20.44-preview-win64.zip)** · [版本说明与校验值](https://github.com/teacateet/BoundaryToolbox/releases/tag/v19.20.44) · [玩家指南](docs/PLAYER_GUIDE.md) · [全部玩家版本](https://github.com/teacateet/BoundaryToolbox/releases)
 
 ## 开始一局本机人机
 
@@ -25,7 +25,7 @@ BRT 是为 Steam《边境》（Boundary）玩家制作的非官方 Windows 工�
 | 和朋友联机 | 房主在「联机 → 房间」点「创建好友房」，复制一条好友邀请发给朋友，再点「进入房间」。朋友复制邀请后点「粘贴并加入」，无需填写房间号、IP 或端口。同一局域网也可用「同一 Wi-Fi 邀请」直连。 |
 | 局内 Steam 昵称 | 按 Tab 打开比分板，本人姓名栏使用当前 Steam 会话的昵称；队友的公开昵称可用时显示，否则保留游戏原名。开启原版主播模式时保留匿名显示。 |
 
-**本版测试：** [19.20.43 验证记录](docs/BRT-LIVE47.md)。
+**本版更新：** [19.20.44 更新日志与验证范围](docs/BRT-19.20.44.md)。上一版的玩法验证见 [19.20.43 验证记录](docs/BRT-LIVE47.md)。
 
 **以往版本实测：** [19.20.41 离线安装、雷达与好友房](docs/BRT-LIVE45.md) · [19.20.40 本人标敌与探针](docs/BRT-LOCAL-RADAR.md) · [19.20.39 快速换人、补给雷达与联机](docs/BRT-LIVE43.md) · [19.20.38 死亡换人与建房取消](docs/BRT-LIVE42.md) · [19.20.37 首命持枪截图与连续出钩记录](docs/BRT-LIVE41.md) · [CircularX 死亡换人的键鼠实测](docs/BRT-LIVE39.md)。
 

@@ -88,6 +88,14 @@ foreach ($previousPath in $PreviousPlayerArchive) {
         [IO.Compression.ZipFileExtensions]::ExtractToFile($entries[0], $dll, $true)
     } finally { $previous.Dispose() }
     $from = Digest $dll
+    if ($label -eq 'live47' -and $from -eq $expected) {
+        # 19.20.44 沿用 19.20.43 的正式玩法组件；更新工具箱不应重复替换 DLL 或生成备份。
+        $beforeTime = (Get-Item -LiteralPath $dll).LastWriteTimeUtc
+        Install "retain-player-$label-$($from.Substring(0,8))" $true '保持不变'
+        $after = @(Get-ChildItem -LiteralPath (Join-Path $target '.brt-payload-backups') -Filter Payload.dll -Recurse -File)
+        Check (($after.Count -eq $backups.Count) -and ((Digest $dll) -eq $from) -and ((Get-Item -LiteralPath $dll).LastWriteTimeUtc -eq $beforeTime)) 'Unchanged player module was backed up or replaced'
+        continue
+    }
     Check ($from -in @($oldHashes[$label])) 'Previous player module digest mismatch'
     $beforeCount = $backups.Count
     Install "upgrade-from-player-$label-$($from.Substring(0,8))" $true '已备份旧组件'
