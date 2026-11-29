@@ -1,5 +1,9 @@
 # Boundary Resurrection Toolkit（BRT）
 
+> 星夜正当时，举手取梦日
+
+BRT 工具箱由 [teacateet](https://github.com/teacateet) 与 Codex 共同制作，开发过程中使用了 AI 辅助编程与测试。玩家交流 QQ 群：**1048069240**。
+
 BRT 是为 Steam《边境》（Boundary）玩家制作的非官方 Windows 工具箱。它把社区组件安装、本机开房和原版大厅连在一起：你可以在大厅里选干员、调整配装，再用这套配装进入本机人机对局。压缩包不含游戏本体，需要先用拥有《边境》的 Steam 账号安装游戏。
 
 **[下载 Windows x64 玩家工具箱（ZIP，19.20.44 预览版）](https://github.com/teacateet/BoundaryToolbox/releases/download/v19.20.44/BRT-19.20.44-preview-win64.zip)** · [版本说明与校验值](https://github.com/teacateet/BoundaryToolbox/releases/tag/v19.20.44) · [玩家指南](docs/PLAYER_GUIDE.md) · [全部玩家版本](https://github.com/teacateet/BoundaryToolbox/releases)
