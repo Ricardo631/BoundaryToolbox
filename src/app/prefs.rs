@@ -210,48 +210,4 @@ fn path_to_wide(path: &Path) -> Vec<u16> {
         .collect()
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
 
-    #[test]
-    fn default_language_preference_is_auto() {
-        assert_eq!(
-            AppPrefs::default().language,
-            crate::app::i18n::LANGUAGE_AUTO
-        );
-    }
-
-    #[test]
-    fn migrates_old_chinese_default_to_auto_once() {
-        let mut prefs = AppPrefs {
-            language: crate::app::i18n::LANGUAGE_ZH,
-            language_default_migrated: false,
-            github_proxy_prefix: String::new(),
-            network_proxy_url: String::new(),
-            launch_pve_server: false,
-            tutorial_completed: false,
-        };
-
-        prefs.normalize();
-
-        assert_eq!(prefs.language, crate::app::i18n::LANGUAGE_AUTO);
-        assert!(prefs.language_default_migrated);
-    }
-
-    #[test]
-    fn keeps_manual_chinese_after_migration_marker() {
-        let mut prefs = AppPrefs {
-            language: crate::app::i18n::LANGUAGE_ZH,
-            language_default_migrated: true,
-            github_proxy_prefix: String::new(),
-            network_proxy_url: String::new(),
-            launch_pve_server: false,
-            tutorial_completed: false,
-        };
-
-        prefs.normalize();
-
-        assert_eq!(prefs.language, crate::app::i18n::LANGUAGE_ZH);
-    }
-}

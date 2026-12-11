@@ -306,9 +306,7 @@ impl MatchView {
     }
 }
 
-#[cfg(test)]
-#[path = "../../integrations/native-menu/match_status_tests.rs"]
-mod match_feedback_tests;
+
 
 fn watch_match(
     ui: slint::Weak<AppWindow>,

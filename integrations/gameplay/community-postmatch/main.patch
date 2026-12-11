@@ -1,0 +1,151 @@
+--- a/ProjectReboundMainDLL/Hooking/ServerLogicHooks.cpp
++++ b/ProjectReboundMainDLL/Hooking/ServerLogicHooks.cpp
+@@ -165,6 +165,7 @@
+ 
+ void TickFlushHook(UNetDriver *NetDriver, float DeltaTime)
+ {
++    ObservePostMatchConnections(NetDriver);
+     NoteServerGameTick();
+     brt::room_count::Server(NetDriver);
+ 
+--- a/ProjectReboundMainDLL/Server/RoundManager.h
++++ b/ProjectReboundMainDLL/Server/RoundManager.h
+@@ -28,6 +28,7 @@
+ int GetCurrentPlayerCount();
+ 
+ // Server lifecycle helpers
++void ObservePostMatchConnections(SDK::UNetDriver* driver);
+ void NoteServerGameTick();
+ bool IsServerHeartbeatHealthy();
+ bool IsServerShutdownRequested();
+--- a/ProjectReboundMainDLL/Server/RoundManager.cpp
++++ b/ProjectReboundMainDLL/Server/RoundManager.cpp
+@@ -1,5 +1,6 @@
+ // RoundManager.cpp
+ #include "RoundManager.h"
++#include "../BrtInventory/PostMatch.hpp"
+ #include "../BrtInventory/ModeLayer.hpp"
+ #include "../Config/Config.h"
+ #include "../Logging/LogManager.h"
+@@ -24,25 +25,30 @@
+ namespace
+ {
+     constexpr DWORD HeartbeatFreshnessMs = 15000;
+-    constexpr DWORD MatchEndExitDelayMs = 12000;
++    brt::postmatch::Drain gPostMatch;
+ 
+     std::atomic<bool> gServerShutdownRequested{false};
+     std::atomic<bool> gRoomStartReported{false};
+     std::atomic<bool> gRoomEndReported{false};
+     std::atomic<ULONGLONG> gLastServerGameTickMs{0};
+ 
+-    void DelayedExitAfterMatchEnd(std::string reason)
+-    {
+-        Sleep(MatchEndExitDelayMs);
+-
+-        listening = false;
++    void DelayedExitAfterMatchEnd(std::string reason, ULONGLONG deadlineMs)
++    {
++        const auto start = GetTickCount64();
++        while (!gPostMatch.Drained(GetTickCount64() - start) && GetTickCount64() - start < deadlineMs)
++            Sleep(250);
++
++        gServerShutdownRequested.store(true);
++        ServerLog(gPostMatch.Drained(GetTickCount64() - start)
++            ? "[SERVER_LIFECYCLE] postmatch_drained" : "[SERVER_LIFECYCLE] postmatch_timeout");
+ 
+         if (!gRoomEndReported.exchange(true) &&
+             !OnlineBackendAddress.empty() &&
+             !HostRoomId.empty() &&
+             !HostToken.empty())
+         {
+-            SendRoomLifecycleEvent(OnlineBackendAddress, "end");
++            const bool accepted = SendRoomLifecycleEvent(OnlineBackendAddress, "end");
++            ServerLog(accepted ? "[SERVER_LIFECYCLE] room_end_accepted" : "[SERVER_LIFECYCLE] room_end_failed");
+         }
+ 
+         OutputDebugStringA("[SERVER_EXIT] reason=");
+@@ -119,6 +125,15 @@
+     return GS->PlayerArray.Num();
+ }
+ 
++void ObservePostMatchConnections(UNetDriver* driver)
++{
++    if (!gPostMatch.Active()) return;
++    auto* world = driver ? driver->World : nullptr;
++    if (!world || world != UWorld::GetWorld() || world->NetDriver != driver ||
++        !world->AuthorityGameMode || driver->ServerConnection) return;
++    gPostMatch.Observe(GetTickCount64(), driver->ClientConnections.Num());
++}
++
+ void NoteServerGameTick()
+ {
+     gLastServerGameTickMs.store(GetTickCount64(), std::memory_order_release);
+@@ -159,17 +174,18 @@
+ 
+ void HandleServerMatchEndSignal(const char *reason)
+ {
+-    if (gServerShutdownRequested.exchange(true))
+-        return;
+-
+-    listening = false;
++    if (!gPostMatch.Begin())
++        return;
+ 
+     const std::string shutdownReason = reason && reason[0] ? reason : "match_end";
+     ServerLog("[SERVER_LIFECYCLE] match_end_detected reason=" + shutdownReason);
+ 
+     // Keep the hook path lightweight: let the engine finish the current event,
+     // then end the backend room and terminate from a detached worker.
+-    std::thread(DelayedExitAfterMatchEnd, shutdownReason).detach();
++    const auto* mode = GetPBGameMode();
++    const auto deadline = brt::postmatch::Drain::DeadlineMs(mode ? mode->ModeRuleSetting.ShowingMatchResultTime : 0,
++                                                            mode ? mode->ModeRuleSetting.MatchEndingTime : 0);
++    std::thread(DelayedExitAfterMatchEnd, shutdownReason, deadline).detach();
+ }
+ 
+ // ======================================================
+--- a/ProjectReboundMainDLL/Server/Backend.cpp
++++ b/ProjectReboundMainDLL/Server/Backend.cpp
+@@ -64,9 +64,9 @@
+ 
+     bool SendJsonPost(const std::string &backend, const std::string &path,
+                       const nlohmann::json &payload, const char *logPrefix,
+-                      const std::string &extraHeader = "")
+-    {
+-        if (IsServerShutdownRequested()) {
++                      const std::string &extraHeader = "", bool finalRoomEvent = false)
++    {
++        if (IsServerShutdownRequested() && !finalRoomEvent) {
+             OutputDebugStringA("[EXIT-GUARD] SendJsonPost skipped (shutdown)\n");
+             return false;
+         }
+@@ -124,11 +124,18 @@
+         if (ok)
+             ok = WinHttpReceiveResponse(hRequest, NULL);
+ 
++        DWORD status = 0, statusSize = sizeof(status);
++        if (ok && finalRoomEvent)
++            ok = WinHttpQueryHeaders(hRequest, WINHTTP_QUERY_STATUS_CODE | WINHTTP_QUERY_FLAG_NUMBER,
++                                     WINHTTP_HEADER_NAME_BY_INDEX, &status, &statusSize, WINHTTP_NO_HEADER_INDEX)
++                 && status >= 200 && status < 300;
++
+         WinHttpCloseHandle(hRequest);
+         WinHttpCloseHandle(hConnect);
+         WinHttpCloseHandle(hSession);
+ 
+-        std::cout << logPrefix << (ok ? " Sent " : " Failed ") << path << ": " << body << std::endl;
++        if (!finalRoomEvent)
++            std::cout << logPrefix << (ok ? " Sent " : " Failed ") << path << std::endl;
+         return ok == TRUE;
+     }
+ }
+@@ -279,7 +286,7 @@
+         {"hostToken", HostToken}};
+ 
+     std::string path = "/v1/rooms/" + HostRoomId + "/" + lifecycleAction;
+-    return SendJsonPost(backend, path, payload, "[LIFECYCLE]");
++    return SendJsonPost(backend, path, payload, "[LIFECYCLE]", "", lifecycleAction == "end");
+ }
+ 
+ // 心跳线程（原本在 MainThread 中启动）

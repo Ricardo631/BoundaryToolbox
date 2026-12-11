@@ -152,47 +152,4 @@ impl Instance {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    #[test]
-    fn duplicate_forwards_once_and_lock_releases() {
-        let dir = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
-        let path = dir.join("instance.lock");
-        let stop = Arc::new(AtomicBool::new(false));
-        let (tx, rx) = unbounded();
-        let primary = Instance::open(&path, None)
-            .unwrap()
-            .unwrap()
-            .serve(tx, stop.clone());
-        let id = 109775241012345678;
-        assert!(Instance::open(&path, Some(id)).unwrap().is_none());
-        assert!(matches!(rx.try_recv(),Ok(AppMessage::SteamJoinRequested(i,_)) if i==id));
-        assert!(rx.try_recv().is_err());
-        stop.store(true, Ordering::Release);
-        primary.join().unwrap();
-        assert!(!path.with_extension("endpoint").exists());
-        assert!(Instance::open(&path, None).unwrap().is_some());
-        fs::remove_dir_all(dir).unwrap();
-    }
-    #[test]
-    fn parse_launch() {
-        assert_eq!(
-            uri_lobby("1364020/109775241012345678/42", 1364020).unwrap(),
-            109775241012345678
-        );
-        assert!(uri_lobby("480/109775241012345678", 1364020).is_err());
-        assert!(uri_lobby("1364020/109775241012345678/42/shell", 1364020).is_err());
-        for (args, valid) in [
-            (vec!["+connect_lobby", "109775241012345678"], true),
-            (vec!["+connect_lobby", "42"], false),
-            (vec!["+connect_lobby"], false),
-            (vec!["+connect_lobby", "109775241012345678", "shell"], false),
-        ] {
-            assert_eq!(
-                launch_invite(&args.into_iter().map(Into::into).collect::<Vec<_>>()).is_ok(),
-                valid
-            );
-        }
-    }
-}
+

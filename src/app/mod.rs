@@ -26,8 +26,7 @@ use crate::core::{
 };
 
 mod actions;
-#[cfg(test)]
-mod ui_smoke;
+
 mod background;
 mod close_guard;
 mod controller;

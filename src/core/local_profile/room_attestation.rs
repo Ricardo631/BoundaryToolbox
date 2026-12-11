@@ -116,11 +116,4 @@ pub(in crate::core) fn sign(
     mac.update(format!("brt-local-room-v1\n{run}\n{id}\n{owner}\n{verifier}").as_bytes());
     hex(&mac.finalize().into_bytes())
 }
-#[cfg(test)]
-pub(in crate::core) fn forget_test_key(lease: &Path) -> Result<()> {
-    let name = target(lease)?;
-    unsafe {
-        CredDeleteW(PCWSTR(name.as_ptr()), CRED_TYPE_GENERIC, None)?;
-    }
-    Ok(())
-}
+

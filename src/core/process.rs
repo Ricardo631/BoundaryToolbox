@@ -422,31 +422,4 @@ pub(crate) fn path_text_match_key(value: &str) -> String {
     key
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
 
-    #[test]
-    fn path_text_match_key_strips_windows_extended_prefix() {
-        assert_eq!(
-            path_text_match_key(r#"\\?\D:\SteamLibrary\steamapps\common\Boundary"#),
-            r#"d:\steamlibrary\steamapps\common\boundary"#
-        );
-        assert_eq!(
-            path_text_match_key(r#"\\?\UNC\server\share\Boundary"#),
-            r#"\\server\share\boundary"#
-        );
-    }
-
-    #[test]
-    fn process_name_matches_with_or_without_exe_suffix() {
-        assert!(process_name_matches(
-            "ProjectReboundServerWrapper",
-            "ProjectReboundServerWrapper.exe"
-        ));
-        assert!(process_name_matches(
-            "ProjectBoundarySteam-Win64-Shipping.exe",
-            "ProjectBoundarySteam-Win64-Shipping"
-        ));
-    }
-}

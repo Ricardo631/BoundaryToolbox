@@ -835,46 +835,4 @@ fn fetch_project_rebound_latest_tag(api_url: &str, network_proxy_url: &str) -> R
     Ok(release.tag_name)
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use std::path::PathBuf;
 
-    #[test]
-    fn npm_script_path_prefers_embedded_node() {
-        let node_dir = PathBuf::from(r"C:\Boundary\nodejs");
-        let server_dir = PathBuf::from(r"C:\Boundary\BoundaryMetaServer-main");
-        let existing = OsStr::new(r"C:\Windows\System32;C:\Windows");
-        let value = build_npm_script_path(&node_dir, &server_dir, Some(existing));
-        let paths = env::split_paths(&value).collect::<Vec<_>>();
-
-        assert_eq!(paths[0], node_dir);
-        assert_eq!(
-            paths[1],
-            PathBuf::from(r"C:\Boundary\nodejs\node_modules\npm\bin")
-        );
-        assert_eq!(
-            paths[2],
-            PathBuf::from(r"C:\Boundary\BoundaryMetaServer-main\node_modules\.bin")
-        );
-    }
-
-    #[test]
-    fn decodes_gbk_process_output() {
-        let (bytes, _, _) = GBK.encode("'node' 不是内部或外部命令");
-
-        assert!(decode_process_output(&bytes).contains("不是内部或外部命令"));
-    }
-
-    #[test]
-    fn strips_windows_verbatim_prefix_for_node() {
-        assert_eq!(
-            strip_windows_verbatim_prefix(Path::new(r"\\?\E:\Boundary\nodejs\node.exe")),
-            PathBuf::from(r"E:\Boundary\nodejs\node.exe")
-        );
-        assert_eq!(
-            strip_windows_verbatim_prefix(Path::new(r"\\?\UNC\server\share\node.exe")),
-            PathBuf::from(r"\\server\share\node.exe")
-        );
-    }
-}

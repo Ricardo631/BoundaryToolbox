@@ -1,14 +1,49 @@
 diff --git a/ProjectReboundMainDLL/Client/UIShake.cpp b/ProjectReboundMainDLL/Client/UIShake.cpp
 --- a/ProjectReboundMainDLL/Client/UIShake.cpp
 +++ b/ProjectReboundMainDLL/Client/UIShake.cpp
-@@ -7,2 +7,3 @@
+@@ -5,9 +5,32 @@
+ #include <string>
+ #include <unordered_map>
  #include "SparrowReticle.hpp"
 +#include "MarkedHeadRadar.hpp"
  #include <cmath>
-@@ -22,2 +23,3 @@
+ 
+ using namespace SDK;
++
++namespace {
++UFunction::FNativeFuncPtr OriginalRadarSignal{};
++
++void RadarSignal(void* actor, void* stack, void* result)
++{
++    OriginalRadarSignal(actor,stack,result);
++    auto* signal = static_cast<bool*>(result);
++    if (signal && !*signal && BrtHeadRadar::MissingSignalFallback(static_cast<APBCharacter*>(actor)))
++        *signal = true;
++}
++
++void BindRadarSignal()
++{
++    if (OriginalRadarSignal || !BrtHeadRadar::extraRoom.origin) return;
++    auto* fn = APBCharacter::StaticClass()->GetFunction("PBCharacter","IsInNormalRadarSignal");
++    if (!fn || !fn->ExecFunction || !(fn->FunctionFlags & 0x400)) return;
++    // 蓝图 VM 会直接调用原生入口。ProcessEvent 单独拦截不到这个调用。
++    OriginalRadarSignal = fn->ExecFunction;
++    fn->ExecFunction = RadarSignal;
++}
++}
+ 
+ // Compile-time toggle. Set to false to strip all UI-FIX logging + fix.
+ static constexpr bool UIFixDebugEnabled = true;
+@@ -19,7 +42,9 @@
+ void HandleUICharacterClientEvent(UObject* Object, UFunction* Function, void* Parms,
+                                    const std::string& funcName)
+ {
++    BindRadarSignal();
      BrtSparrowReticle::OnCharacter(static_cast<APBCharacter*>(Object), funcName);
 +    BrtHeadRadar::OnCharacter(static_cast<APBCharacter*>(Object), funcName);
      if (!UIFixDebugEnabled)
+         return;
+ 
 diff --git a/ProjectReboundMainDLL/Payload.vcxproj b/ProjectReboundMainDLL/Payload.vcxproj
 --- a/ProjectReboundMainDLL/Payload.vcxproj
 +++ b/ProjectReboundMainDLL/Payload.vcxproj

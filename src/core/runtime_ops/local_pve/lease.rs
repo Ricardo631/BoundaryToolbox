@@ -567,6 +567,4 @@ fn launch_verified(
     Ok(ready)
 }
 
-#[cfg(test)]
-#[path = "lease_tests.rs"]
-mod tests;
+

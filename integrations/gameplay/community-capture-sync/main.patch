@@ -1,0 +1,41 @@
+--- a/ProjectReboundMainDLL/Hooking/ClientHooks.cpp
++++ b/ProjectReboundMainDLL/Hooking/ClientHooks.cpp
+@@ -15,6 +15,11 @@
+ #include <thread>
+
+ #include "../Client/DeathMenu.hpp"
++#pragma push_macro("GetCommandLine")
++#undef GetCommandLine
++#include "../Client/MarkedHeadRadar.hpp"
++#pragma pop_macro("GetCommandLine")
++#include "../BrtInventory/CaptureSync.hpp"
+
+ using namespace SDK;
+
+@@ -29,7 +34,8 @@
+ void ProcessEventHookClient(UObject *Object, UFunction *Function, void *Parms)
+ {
+     const FCachedProcessEventInfo& EventInfo = GetProcessEventInfo(Function);
+-    if (brt::airlock::Receive(Object, EventInfo.FullName, Parms)) return;
++    if (brt::airlock::Receive(Object, EventInfo.FullName, Parms, BrtHeadRadar::CurrentLocalRoom)) return;
+     if (brt::hook_delivery::Receive(Object, EventInfo.FullName, Parms)) return;
++    if (brt::capture::Receive(Object, EventInfo.FullName, Parms, BrtHeadRadar::CurrentLocalRoom)) return;
+
+     // Froce space to login
+--- a/ProjectReboundMainDLL/Hooking/ServerLogicHooks.cpp
++++ b/ProjectReboundMainDLL/Hooking/ServerLogicHooks.cpp
+@@ -1,5 +1,6 @@
+ #include "../BrtInventory/BotShoulder.hpp"
+ #include "../BrtInventory/PlayerDash.hpp"
++#include "../BrtInventory/CaptureSync.hpp"
+ // ServerLogicHooks.cpp
+ // Tick-driven server hooks: TickFlushHook, PostLogin, replication batching,
+ // round state machine, role-selection timer, late-join driver.
+@@ -215,6 +216,7 @@
+             gLateJoinManager->Tick(DeltaTime);
+         if (Config.IsPvE) {
+             brt::player_dash::Server(NetDriver);
++            brt::capture::Server(World, NetDriver);
+             brt::bot_shoulder::Tick(World);
+         }
+     }

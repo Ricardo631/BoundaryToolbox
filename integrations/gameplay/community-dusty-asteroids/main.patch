@@ -1,0 +1,37 @@
+diff --git a/ProjectReboundMainDLL/Client/AutoConnect.cpp b/ProjectReboundMainDLL/Client/AutoConnect.cpp
+index de556ed..c2fec9a 100644
+--- a/ProjectReboundMainDLL/Client/AutoConnect.cpp
++++ b/ProjectReboundMainDLL/Client/AutoConnect.cpp
+@@ -1,4 +1,5 @@
+ #include "AutoConnect.h"
++#include "../BrtInventory/DustyAsteroids.hpp"
+ 
+ #include "../API/APIInternal.h"
+ #include "../API/CommandProtocol.h"
+@@ -205,6 +206,7 @@ void PumpPendingClientCommands()
+     brt::bots::Menu(world, localPlayer);
+     brt::room_count::Client(world, localPlayer);
+     if (!loggedIn) return;
++    brt::dusty::Tick(world, false);
+     brt::steam_names::Tick(world, localPlayer);
+     BrtDeathMenu::Tick(world, localPlayer);
+     BrtFirstEquip::Tick(world, localPlayer);
+diff --git a/ProjectReboundMainDLL/BrtInventory/CaptureSync.hpp b/ProjectReboundMainDLL/BrtInventory/CaptureSync.hpp
+index 43aceda..049ee07 100644
+--- a/ProjectReboundMainDLL/BrtInventory/CaptureSync.hpp
++++ b/ProjectReboundMainDLL/BrtInventory/CaptureSync.hpp
+@@ -1,4 +1,5 @@
+ #pragma once
++#include "DustyAsteroids.hpp"
+ #include "../SDK/Engine_parameters.hpp"
+ #include "../SDK/ProjectBoundary_classes.hpp"
+ #include <chrono>
+@@ -17,6 +18,8 @@ inline UPBWorldManagerV2* Manager(UWorld* world) {
+     return UKismetSystemLibrary::IsValid(sub)?static_cast<UPBWorldManagerV2*>(sub):nullptr;
+ }
+ inline void Server(UWorld* world, UNetDriver* driver) {
++    if (world && driver && world->NetDriver == driver && !driver->ServerConnection && world->AuthorityGameMode)
++        brt::dusty::Tick(world, true);
+     static const bool local=GetEnvironmentVariableW(L"BRT_LOCAL_SPAWN_ROOM",nullptr,0)==41;
+     if(!local || !world || !driver || world->NetDriver!=driver || driver->ServerConnection ||
+        !world->AuthorityGameMode)return;

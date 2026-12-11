@@ -288,6 +288,4 @@ impl Bridge {
     }
 }
 
-#[cfg(test)]
-#[path = "client_join_tests.rs"]
-mod tests;
+

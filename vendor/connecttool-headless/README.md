@@ -30,5 +30,5 @@ cargo build --locked
 
 - 仅好友房，不列出公共 Lobby；核对协议、所有者、成员资格与好友关系。Windows 专用 TUN 使用 10.252.254.0/24，与已有非默认 IPv4 路由重叠则拒绝启动。只承载选定游戏端口的非分片 IPv4 UDP，拒绝其他协议与广播。不会修改整机防火墙；房主可能要单独允许该专服的 UDP 入站。
 - Wintun 配置可能要求管理员权限；Steam 与 BRT 必须在同一 Windows 用户下运行。不同提权级别可能使 SteamAPI_Init 失败。不要禁用 UAC 或防火墙。不修改《边境》的 AppID 或 DLL。
-- 控制：`listen`、`create <UDP_PORT>`、`join <LOBBY_ID>` 或 `+connect_lobby <LOBBY_ID>`。stdout 使用 `BRT/1`：`listening <appid>`、`join-request`、`waiting`、`ready <lobby> <local-ip> <owner-ip> <port>`、`invite <result>`、`friends [<SteamID>:<UTF8-hex> ...]` 或 `error <reason>`。管道命令：`invite` 请求浮层并枚举本账号好友，`invite <SteamID>` 直接邀请指定好友，`status` 查询，`leave` 或 EOF 退出。离线探针 `--probe-stdio` 不调用 Steam 或修改网络。
+- 控制：`listen`、`create <UDP_PORT>`、`join <LOBBY_ID>` 或 `+connect_lobby <LOBBY_ID>`。stdout 使用 `BRT/1`：`listening <appid>`、`join-request`、`waiting`、`ready <lobby> <local-ip> <owner-ip> <port>`、`invite <result>`、`friends [<SteamID>:<UTF8-hex> ...]` 或 `error <reason>`。管道命令：`invite` 请求浮层并枚举本账号好友，`invite <SteamID>` 直接邀请指定好友，`status` 查询，`leave` 或 EOF 退出。
 - 本机离线测试不能证明 Steam 实际穿透、中继、TUN 清理或专服监听非回环地址。发布前用两台异网 Windows、独立账号，验证 PvP/PvE、默认/自选端口、结束后重建、取消、异常断线、路由/网卡无残留及实际出生成局。

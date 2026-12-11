@@ -104,9 +104,16 @@ if ($IncludePreorderReady) { $ownerModules += 'community-preorder-ready' }
 if ($IncludeOwnerGameplay) { $ownerModules += @('community-owner-menu', 'community-owner-birth') }
 if ($IncludeNativeArchive) { $ownerModules += @('community-native-archive', 'community-archive-readback') }
 if ($Version -eq 'main') { $ownerModules += 'community-local-login' }
-if ($IncludePveLayers) { $ownerModules += @('community-pve-layers','community-world-driver','community-airlock','community-grapple-delivery','community-disconnected-player') }
+if ($IncludePveLayers) { $ownerModules += @('community-pve-layers','community-world-driver','community-airlock','community-grapple-delivery','community-disconnected-player','community-redeploy') }
 if ($IncludeFirstLoadout) { $ownerModules += 'community-first-loadout' }
 if ($Version -eq 'main') { $ownerModules += 'community-steam-names' }
+if ($IncludePveLayers) { $ownerModules += 'community-balanced-bots' }
+if ($IncludePveLayers -and $Version -eq 'main') { $ownerModules += 'community-room-count' }
+if ($IncludePveLayers -and $Version -eq 'main') { $ownerModules += 'community-bot-actions' }
+if ($IncludeFirstLoadout -and $IncludePveLayers -and $Version -eq 'main') { $ownerModules += 'community-bot-mobility' }
+if ($IncludePveLayers -and $Version -eq 'main') { $ownerModules += 'community-postmatch' }
+if ($IncludeFirstLoadout -and $IncludePveLayers -and $Version -eq 'main') { $ownerModules += 'community-capture-sync' }
+if ($IncludeFirstLoadout -and $IncludePveLayers -and $Version -eq 'main') { $ownerModules += 'community-dusty-asteroids' }
 if ($IncludeNativeArchive) { $ownerModules += 'community-career-settlement' }
 if ($IncludePveLayers -and $IncludeFirstLoadout) { $ownerModules += 'community-party-spawn' }
 foreach ($ownerModule in $ownerModules) {

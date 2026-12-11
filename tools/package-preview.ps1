@@ -1,6 +1,6 @@
 #requires -Version 7.0
 [CmdletBinding()]
-param([string]$OutputDirectory, [string]$Executable, [string]$Live39Component, [string]$SteamLinkDirectory, [switch]$SteamTestPreview)
+param([string]$OutputDirectory, [string]$Executable, [string]$Live70Component, [Parameter(Mandatory)][string]$OfflineDirectory, [string]$SteamLinkDirectory, [switch]$SteamTestPreview)
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path -LiteralPath (Join-Path $PSScriptRoot '..')).Path
 if (!$Executable) { $Executable = Join-Path $root 'target/release/BRT.exe' }
@@ -19,17 +19,17 @@ $template = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'player-guide.temp
 if (!$template.Contains('<!--GUIDE-->') -or !$body.Contains('<table>')) { throw 'Unexpected player guide markup' }
 [IO.File]::WriteAllText($guidePath, $template.Replace('<!--GUIDE-->', $body), [Text.UTF8Encoding]::new($false))
 $files = [ordered]@{'BRT.exe' = $exe.FullName; $guide = $guidePath}
-if ([version]$version -ge [version]'19.20.35') {
-    $expectedGameplay = if ($version -eq '19.22.0') {
-        if (!$SteamLinkDirectory) { throw '19.22.0 requires the Boundary Steam Link component.' }
-        '209b339ae9bfc57d4b291c101f8cde3b20abba0739ceddce57816a2e42b29da2'
-    } else { '6982f63b4542429157b3a48f99bf2daa38cf7616d3dc47e1381817f221c1a30e' }
-    if (!$Live39Component -or (Get-FileHash -LiteralPath $Live39Component).Hash -ne $expectedGameplay) {
-        throw 'Preview requires the pinned career/persona gameplay component.'
-    }
-    $files['components/gameplay/live39/Payload.dll'] = (Resolve-Path -LiteralPath $Live39Component).Path
+if ($version -ne '19.22.1' -or !$SteamLinkDirectory) { throw '19.22.1 requires Boundary Steam Link.' }
+$pin = (Get-Content -LiteralPath (Join-Path $root 'tools/live70.sha256') -Raw).Trim()
+if (!$Live70Component -or (Get-FileHash -LiteralPath $Live70Component).Hash -ne $pin) { throw 'Invalid live70 component.' }
+$files['components/gameplay/live70/Payload.dll'] = (Resolve-Path -LiteralPath $Live70Component).Path
+$files['PARTY.md'] = Join-Path $root 'docs/NATIVE-PARTY.md'
+foreach ($line in Get-Content -LiteralPath (Join-Path $root 'tools/offline-components.sha256')) {
+    $sha,$name = $line -split '  '
+    $path = Join-Path $OfflineDirectory $name
+    if ((Get-FileHash -LiteralPath $path).Hash -ne $sha) { throw "Invalid offline component: $name" }
+    $files["components/offline/$name"] = $path
 }
-if ($version -eq '19.22.0') { $files['PARTY.md'] = Join-Path $root 'docs/NATIVE-PARTY.md' }
 $files['components/SOURCES.txt'] = Join-Path $root 'tools/component-sources.txt'
 if ($SteamLinkDirectory) {
     . (Join-Path $PSScriptRoot 'steam-link-component.ps1')

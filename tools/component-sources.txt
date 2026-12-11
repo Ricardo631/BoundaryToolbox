@@ -9,7 +9,7 @@ server source used for the supported release, and BRT's transformation scripts
 and patches. Decompress profile-runtime/release-084-code.json.gz to read the
 UTF-8 JSON mapping of upstream relative paths (legacy identity and token removed) to their source text. The
 pack-release.cjs script lists the original release inputs. No player data,
-game definitions, game executable or Steam credentials are included here.
+retail game executable or Steam credentials are included here.
 
 Optional BRT Steam Link: ConnectTool VPN subset, MIT
 https://github.com/moeleak/connecttool-qt/tree/7a2d7aae95010a38badb6f6cc501a685601d9cfa
@@ -20,8 +20,7 @@ ProjectRebound source at commit 74c68ac3e6007c36248c442a281c2b7b831cc53a
 and BRT's local PvE, shared matchmaking, private room loadout, authenticated settlement and Steam persona patches. This is the release build, without development
 commands. Its CodeView record uses the PDB filename only.
 
-Community installer: the retail game executable and Windows Node.js are not distributed in
-this preview. On player request BRT downloads the pinned author releases above
-and the Windows x64 runtime at https://nodejs.org/dist/v24.22.3/ using HTTPS.
-The runtime license is installed alongside node.exe. The BRT mark and launch
-page are original to this project; any Steam library art is read at runtime.
+Community installer: the three verified offline archives are bundled from the
+19.20.70 player release. Origins: the ProjectRebound releases above and
+https://nodejs.org/dist/v24.22.3/. See tools/offline-components.sha256 for all pins.
+No retail executable or player data is included. Node's license is installed alongside node.exe.

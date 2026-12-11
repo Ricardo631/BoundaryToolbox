@@ -59,3 +59,18 @@
      }
  
      if (!libReplicate)
+diff --git a/ProjectReboundMainDLL/Client/UIShake.cpp b/ProjectReboundMainDLL/Client/UIShake.cpp
+--- a/ProjectReboundMainDLL/Client/UIShake.cpp
++++ b/ProjectReboundMainDLL/Client/UIShake.cpp
+@@ -8,4 +8,5 @@
+ #include "SparrowReticle.hpp"
+ #include "GrappleInput.hpp"
+ #include "MarkedHeadRadar.hpp"
++#include "../BrtInventory/TransitJournal.hpp"
+ #include <cmath>
+@@ -26,4 +27,5 @@
+     BrtHeadRadar::OnCharacter(static_cast<APBCharacter*>(Object), funcName);
+     BrtPodView::OnCharacter(static_cast<APBCharacter*>(Object), funcName);
++    brt::transit::Tick(static_cast<APBCharacter*>(Object),funcName);
+     if (!UIFixDebugEnabled)
+         return;

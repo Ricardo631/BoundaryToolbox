@@ -1,105 +1,247 @@
---- a/ProjectReboundMainDLL/BrtInventory/Reconnect.hpp
-+++ b/ProjectReboundMainDLL/BrtInventory/Reconnect.hpp
-@@ -1,5 +1,6 @@
- #pragma once
- #include "ConnectionBook.hpp"
-+#include <map>
- #include "LoginRows.hpp"
- #include "SDK/ProjectBoundary_classes.hpp"
- 
-@@ -19,7 +20,16 @@ struct Identity {
-         return UKismetSystemLibrary::IsValid(object) && *this == Identity(object) ? object : nullptr;
-     }
+diff --git a/ProjectReboundMainDLL/BrtInventory/Birth.cpp b/ProjectReboundMainDLL/BrtInventory/Birth.cpp
+index 4dc20be..2b41965 100644
+--- a/ProjectReboundMainDLL/BrtInventory/Birth.cpp
++++ b/ProjectReboundMainDLL/BrtInventory/Birth.cpp
+@@ -49,7 +49,8 @@ struct Watched {
+     std::uint64_t archiveRequests{};
+     brt::redeploy::Pending redeploy;
  };
--inline ConnectionBook<Identity> connections;
-+inline std::map<std::string,ConnectionBook<Identity>> books;
-+inline ConnectionBook<Identity>::Entry* VerifiedEntry(const std::string& id){
-+    for(auto& [_,book]:books)if(auto* entry=book.VerifiedEntry(id))return entry;
-+    return nullptr;
-+}
-+inline std::string ConnectionFor(const std::string& steam,APBPlayerController& pc){
-+    auto it=books.find(steam);if(it==books.end())return {};
-+    const auto& id=it->second.Confirmed();const auto* entry=it->second.VerifiedEntry(id);
-+    return entry && pc.NetConnection && entry->controller==Identity(&pc) && entry->transport==Identity(pc.NetConnection)?id:"";
-+}
+-std::shared_ptr<Watched> watched;
++std::map<std::string,std::shared_ptr<Watched>> sessions;
++bool Current(const Watched& s){auto it=sessions.find(s.member.steam);return it!=sessions.end() && it->second.get()==&s;}
  
- inline bool Disconnected(const Identity& controller, const Identity& transport) {
-     auto* old = static_cast<APBPlayerController*>(controller.Object());
-@@ -39,13 +49,15 @@ struct Menu {
-     spawn::Member member;
-     std::vector<spawn::SavedMenuRole> rows;
- };
--inline std::optional<Menu> ReadMenu(const spawn::RoomHttp& room, const std::string& steam, APBPlayerController& pc) {
-+inline std::optional<Menu> ReadMenu(const spawn::RoomHttp& room, const std::string& steam, APBPlayerController& pc,const std::string& proof) {
-     auto* net = pc.NetConnection;
-     if (!login::IsSteamAccount(steam) || pc.IsActorBeingDestroyed() || !UKismetSystemLibrary::IsValid(net) ||
-         net->PlayerController != &pc) return {};
-     const Identity controller(&pc), transport(net);
-     if (!controller.Valid() || !transport.Valid()) return {};
--    auto* user = connections.Start(room.RoomId(),steam,controller,transport,Disconnected,NewRequest);
-+    if(books.find(steam)==books.end() && books.size()>=32)return {};
-+    auto& connections=books[steam];
-+    auto* user = connections.Start(room.RoomId(),steam,controller,transport,Disconnected,[&]{return proof.empty()?NewRequest():proof;});
-     if (!user) return {};
-     spawn::Member member{room.RoomId(),user->request,steam};
-     const auto predecessor = user->previous;
-@@ -53,6 +65,7 @@ inline std::optional<Menu> ReadMenu(const spawn::RoomHttp& room, const std::stri
-     try { doc = room.ReconnectMenu(member,predecessor); }
-     catch (const spawn::RoomHttpStatus& error) {
-         // 上一次 PostLogin 如在服务器收到请求之前断线，使用最近已回读的前任重试。
-+        if (error.status == 403 && !user->verified) books.erase(steam);
-         if (error.status != 409 || user->verified || predecessor == connections.Confirmed()) throw;
-         used = connections.Confirmed();
-         doc = room.ReconnectMenu(member,used);
---- a/ProjectReboundMainDLL/BrtInventory/Retry.hpp
-+++ b/ProjectReboundMainDLL/BrtInventory/Retry.hpp
-@@ -7,32 +7,34 @@ struct PendingLogin {
-     Identity mode, controller, transport;
-     std::string room, owner;
- };
--inline std::optional<PendingLogin> pending;
-+inline std::map<std::string,PendingLogin> waiting;
- 
- inline void WaitForDisconnect(AGameMode& mode, APBPlayerController& pc, const std::string& room, const std::string& owner) {
-     auto* wire=pc.NetConnection;
-     if (!UKismetSystemLibrary::IsValid(wire) || wire->PlayerController!=&pc) return;
-     const Identity controller(&pc), transport(wire);
--    if (!connections.IsDifferentVerifiedSession(room,owner,controller,transport)) return;
--    if (pending && pending->controller==controller && pending->transport==transport) return;
--    pending.emplace(PendingLogin{Identity(&mode),controller,transport,room,owner});
-+    auto it=books.find(owner);if(it==books.end())return;
-+    if (!it->second.IsDifferentVerifiedSession(room,owner,controller,transport)) return;
-+    waiting.insert_or_assign(owner,PendingLogin{Identity(&mode),controller,transport,room,owner});
- }
- 
- inline void Tick() noexcept {
--    if (!pending) return;
-+    const auto pendingList=waiting;
-+    for(const auto& [owner,value]:pendingList){auto pending=&value;
+ void Skipped(std::uint64_t life, const char* reason) {
+     std::printf("[BRT-INVENTORY] newborn-skipped life=%llu reason=%s\n",
+@@ -214,7 +215,7 @@ BirthStep ApplyAtBirth(Watched& session, APBPlayerController& pc, APBPlayerState
+         const Weapon* plans[]{&loadout.primary, &loadout.secondary};
+         return brt::birth::VerifyOccupied(found->actors, [&](unsigned i, APBWeapon* weapon) {
+             const auto valid = BirthStatus(session, pc, state, pawn);
+-            if (watched.get() != &session || valid.action != brt::owner_birth::Action::Ready) {
++            if (!Current(session) || valid.action != brt::owner_birth::Action::Ready) {
+                 Skipped(session.life, valid.action == brt::owner_birth::Action::Ready ? "owner-session-replaced" : valid.reason);
+                 return false;
+             }
+@@ -312,7 +313,9 @@ std::optional<Loadout> ReadPlan(const std::string& reply, const Selection& chose
+ // 在原生确认干员之前，对已核验的本机房主补上这名干员当前主副枪的保存配置，随后由原生出生流程自己建枪和复制。
+ void BrtArchiveBeforeConfirm(SDK::UObject* controller, void* params) noexcept {
      try {
-         auto* pc=static_cast<APBPlayerController*>(pending->controller.Object());
-         auto* mode=static_cast<AGameMode*>(pending->mode.Object());
-         if (!pc || !mode || mode->IsActorBeingDestroyed() || !pc->HasAuthority() || pc->IsActorBeingDestroyed() ||
-             !pc->NetConnection || pc->NetConnection!=pending->transport.Object() || pc->NetConnection->PlayerController!=pc || !pc->PlayerState ||
--            !pc->PlayerState->IsA(APBPlayerState::StaticClass())) { pending.reset(); return; }
--        if (!connections.IsDifferentVerifiedSession(pending->room,pending->owner,pending->controller,pending->transport)) {
--            pending.reset();
--            return;
-+            !pc->PlayerState->IsA(APBPlayerState::StaticClass())) { waiting.erase(owner);continue; }
-+        auto it=books.find(owner);
-+        if(it==books.end() || !it->second.IsDifferentVerifiedSession(pending->room,pending->owner,pending->controller,pending->transport)) {
-+            waiting.erase(owner);continue;
+-        const auto session = watched;
++        auto it=std::find_if(sessions.begin(),sessions.end(),[&](const auto& row){return row.second->identity==controller;});
++        if(it==sessions.end())return;
++        const auto session=it->second;
+         if (!session || !controller || !params || controller != session->identity ||
+             UKismetSystemLibrary::Conv_SoftObjectReferenceToObject(session->owner) != controller ||
+             !controller->IsA(APBPlayerController::StaticClass())) return;
+@@ -375,16 +378,11 @@ void BrtArchiveBeforeConfirm(SDK::UObject* controller, void* params) noexcept {
+ }
+ 
+ bool BrtWatchOwnerBirth(SDK::APBPlayerController* pc, const brt::spawn::RoomHttp& room,
+-                        const std::string& steam, const std::vector<brt::spawn::SavedMenuRole>& rows) noexcept {
++                        const std::string& steam, const std::string& connection, const std::vector<brt::spawn::SavedMenuRole>& rows) noexcept {
+     try {
+         if (!pc || !pc->HasAuthority() || !pc->PlayerState || !pc->PlayerState->IsA(APBPlayerState::StaticClass())) return false;
+         auto* state = static_cast<APBPlayerState*>(pc->PlayerState);
+         if (state->GetDefaultIDStr().ToString() != steam) return false;
+-        GUID guid{};
+-        wchar_t formatted[40]{};
+-        if (FAILED(CoCreateGuid(&guid)) || StringFromGUID2(guid, formatted, 40) != 39) return false;
+-        Name connection;
+-        for (unsigned i = 1; i < 37; ++i) connection.push_back(static_cast<char>(formatted[i]));
+         Member member{room.RoomId(), connection, steam};
+         auto next = std::make_shared<Watched>(Watched{UKismetSystemLibrary::Conv_ObjectToSoftObjectReference(pc),
+             pc, room, member, rows, std::make_unique<Consumer>(member), {}, 0, 0, false});
+@@ -392,20 +390,20 @@ bool BrtWatchOwnerBirth(SDK::APBPlayerController* pc, const brt::spawn::RoomHttp
+         next->loginState = state;
+         next->loginTransport = pc->NetConnection;
+         if (!pc->GetPBCharacter()) next->window.Wait(CurrentCounts(*state), UGameplayStatics::GetTimeSeconds(pc));
+-        watched = std::move(next);
++        sessions[steam]=std::move(next);
+         return true;
+     } catch (const std::exception&) { return false; }
+ }
+ 
+-void BrtTickOwnerBirth() noexcept {
+-    auto session = watched;
++static void TickSession(std::shared_ptr<Watched> session) noexcept {
++    if(!session || !Current(*session))return;
+     if (!session || session->inTick) return;
+     session->inTick = true;
+     struct Reset { bool& bit; ~Reset() { bit = false; } } reset{session->inTick};
+     try {
+         auto* object = UKismetSystemLibrary::Conv_SoftObjectReferenceToObject(session->owner);
+         if (object != session->identity || !object || !object->IsA(APBPlayerController::StaticClass())) {
+-            watched.reset();
++            if(Current(*session))sessions.erase(session->member.steam);
+             return;
          }
--        if (!connections.PreviousIsDetached(Disconnected)) return;
--        pending.reset();
-+        if (!it->second.PreviousIsDetached(Disconnected)) continue;
-+        waiting.erase(owner);
-         BrtPreorderOwnerInventory(mode,pc);
--    } catch(const std::exception&) { pending.reset(); }
-+    } catch(const std::exception&) { waiting.erase(owner); }
-+    }
+         auto& pc = *static_cast<APBPlayerController*>(object);
+@@ -443,9 +441,11 @@ void BrtTickOwnerBirth() noexcept {
+             session->fetchedReply.clear();
+             session->fetchedActors = {};
+         }
+-        if (state.GetDefaultIDStr().ToString() != session->member.steam) { watched.reset(); return; }
++        if (state.GetDefaultIDStr().ToString() != session->member.steam) { if(Current(*session))sessions.erase(session->member.steam); return; }
+         try {
+             if (ApplyAtBirth(*session, pc, state, *pawn, first) == BirthStep::Finished) session->window.Finish();
+         } catch (const std::exception&) { session->window.Finish(); Skipped(session->life,"local-archive-unavailable"); }
+     } catch (const std::exception&) {}
  }
++
++void BrtTickOwnerBirth() noexcept { const auto list=sessions;for(const auto& [_,s]:list)TickSession(s); }
+diff --git a/ProjectReboundMainDLL/BrtInventory/Birth.hpp b/ProjectReboundMainDLL/BrtInventory/Birth.hpp
+index 89063b4..1b696fc 100644
+--- a/ProjectReboundMainDLL/BrtInventory/Birth.hpp
++++ b/ProjectReboundMainDLL/BrtInventory/Birth.hpp
+@@ -4,7 +4,7 @@
+ namespace SDK { class APBPlayerController; class UObject; }
+ namespace brt::spawn { class RoomHttp; }
+ bool BrtWatchOwnerBirth(SDK::APBPlayerController* pc, const brt::spawn::RoomHttp& room,
+-                        const std::string& steam, const std::vector<brt::spawn::SavedMenuRole>& rows) noexcept;
++                        const std::string& steam, const std::string& connection, const std::vector<brt::spawn::SavedMenuRole>& rows) noexcept;
+ void BrtTickOwnerBirth() noexcept;
+ // 在原生确认干员之前调用；只处理已核验的本机房主。
+ void BrtArchiveBeforeConfirm(SDK::UObject* controller, void* params) noexcept;
+diff --git a/ProjectReboundMainDLL/BrtInventory/CareerSettlement.hpp b/ProjectReboundMainDLL/BrtInventory/CareerSettlement.hpp
+index 3b0fc43..34af8e0 100644
+--- a/ProjectReboundMainDLL/BrtInventory/CareerSettlement.hpp
++++ b/ProjectReboundMainDLL/BrtInventory/CareerSettlement.hpp
+@@ -1,5 +1,9 @@
+ #pragma once
+ #include "RoomHttp.hpp"
++#include "Reconnect.hpp"
++#ifdef GetCommandLine
++#undef GetCommandLine
++#endif
+ #include "SDK/ProjectBoundary_parameters.hpp"
+ #include <chrono>
+ #include <thread>
+@@ -29,6 +33,7 @@ inline void Observe(SDK::UObject* object, void* args) {
+             ? "unknown" : (team == winner ? "win" : "loss");
+         auto body = brt::spawn::Json{{"player",ps->GetDefaultIDStr().ToString()},
+             {"kills",ps->NumKills},{"deaths",ps->NumDeaths},{"outcome",outcome}};
++        if(GetEnvironmentVariableW(L"BRT_SHARED_ROOM",nullptr,0)){auto key=reconnect::ConnectionFor(ps->GetDefaultIDStr().ToString(),*pc);if(key.empty())return;body["connectionId"]=key;}
+         std::thread([room=*room,body=std::move(body)] {
+             for (int attempt=0; attempt<3; ++attempt) {
+                 try { room.Settle(body); return; } catch (...) { std::this_thread::sleep_for(std::chrono::milliseconds(200)); }
+diff --git a/ProjectReboundMainDLL/BrtInventory/OwnerFieldMenu.hpp b/ProjectReboundMainDLL/BrtInventory/OwnerFieldMenu.hpp
+index 0caa135..704a022 100644
+--- a/ProjectReboundMainDLL/BrtInventory/OwnerFieldMenu.hpp
++++ b/ProjectReboundMainDLL/BrtInventory/OwnerFieldMenu.hpp
+@@ -5,16 +5,18 @@
+ 
+ namespace brt::field_menu {
+ using Snapshot = preorder::detail::Pending;
+-inline std::shared_ptr<Snapshot> initial;
+-inline void Bind() { initial = preorder::detail::pending; }
++inline std::map<std::string,std::shared_ptr<Snapshot>> initial;
++inline void Bind(const std::string& id) {initial[id]=preorder::detail::orders.at(id);}
+ 
+ inline void ControllerEvent(SDK::UObject* object, const std::string& event) noexcept {
+     if (!object || preorder::detail::ticking) return;
+     const bool edit = event == "Function ProjectBoundary.PBPlayerController.ServerPreOrderInventory";
+     if (!edit && event != "Function ProjectBoundary.PBPlayerController.ServerConfirmRoleSelection") return;
+     try {
+-        if (initial && initial->key.controller.Object() == object) initial.reset();
+-        const auto p = preorder::detail::pending;
++        for(auto it=initial.begin();it!=initial.end();){if(it->second->key.controller.Object()==object)it=initial.erase(it);else ++it;}
++        auto found=std::find_if(preorder::detail::orders.begin(),preorder::detail::orders.end(),[&](const auto& x){return x.second->key.controller.Object()==object;});
++        if(found==preorder::detail::orders.end())return;
++        const auto p=found->second;
+         if (!p || p->key.controller.Object() != object) return;
+         preorder::detail::Finish(p);
+         preorder::detail::Log("cancelled", edit ? "native-player-order" : "native-role-confirmed");
+@@ -25,14 +27,16 @@ using Args = SDK::Params::PBPlayerState_ClientInitFieldMod;
+ using Output = Packet<Args, SDK::FPBInventoryNetworkConfig>;
+ inline std::unique_ptr<Output> Prepare(SDK::UObject* object, void* params) noexcept {
+     try {
+-        const auto p = initial;
++        auto it=std::find_if(initial.begin(),initial.end(),[&](const auto& x){return x.second->key.state.Object()==object;});
++        if(it==initial.end())return {};
++        const auto p=it->second;
+         if (!object || !params || !p || p->key.state.Object() != object) return {};
+         // 只准备这个连接的首次菜单。构建失败或随后发生手选，也不会重播旧快照。
+-        initial.reset();
++        initial.erase(it);
+         struct StopOrders {
+             const std::shared_ptr<Snapshot>& p;
+             ~StopOrders() {
+-                if (preorder::detail::pending == p) {
++                if (preorder::detail::Active(p)) {
+                     preorder::detail::Finish(p);
+                     preorder::detail::Log("cancelled", "hand-menu-opened");
+                 }
+@@ -46,7 +50,7 @@ inline std::unique_ptr<Output> Prepare(SDK::UObject* object, void* params) noexc
+         if (!c || !c->IsA(SDK::APBPlayerController::StaticClass())) return {};
+         auto* pc = static_cast<SDK::APBPlayerController*>(c);
+         const auto key = preorder::detail::KeyFor(pc, state);
+-        if (!key || !(*key == p->key) || !reconnect::connections.VerifiedEntry(p->member.connection) ||
++        if (!key || !(*key == p->key) || !reconnect::VerifiedEntry(p->member.connection) ||
+             state->HasSelectedRole() || state->GetDefaultIDStr().ToString() != p->member.steam) {
+             preorder::detail::Log("field-menu-stock", "owner-changed-or-selected"); return {};
+         }
+@@ -55,8 +59,8 @@ inline std::unique_ptr<Output> Prepare(SDK::UObject* object, void* params) noexc
+         auto out = Build(*static_cast<const Args*>(params), p->rows, preorder::detail::Name, slots);
+         if (!out) preorder::detail::Log("field-menu-stock", "invalid-or-no-eligible-roles");
+         // 只在初始回包交给玩家之前尝试原有检查；之后不再从 Tick 向手选菜单补写旧配置。
+-        else if (out->restored == 6 && preorder::detail::pending == p) {
+-            preorder::Tick();
++        else if (out->restored == 6 && preorder::detail::Active(p)) {
++            preorder::TickOne(p);
+             if (p->key.controller.Object() != pc || p->key.state.Object() != state ||
+                 pc->PlayerState != state || pc->NetConnection != p->key.transport.Object() ||
+                 pc->NetConnection->PlayerController != pc || state->HasSelectedRole()) return {};
+diff --git a/ProjectReboundMainDLL/BrtInventory/OwnerLogin.cpp b/ProjectReboundMainDLL/BrtInventory/OwnerLogin.cpp
+index 9ccf016..87ab9df 100644
+--- a/ProjectReboundMainDLL/BrtInventory/OwnerLogin.cpp
++++ b/ProjectReboundMainDLL/BrtInventory/OwnerLogin.cpp
+@@ -2,6 +2,7 @@
+ #include "../BrtGrapple/Observer.hpp"
+ #include "SDK/ProjectBoundary_classes.hpp"
+ #include "Retry.hpp"
++#include "PartyWitness.hpp"
+ #include "PreorderReady.hpp"
+ #include "OwnerFieldMenu.hpp"
+ #include <cstdio>
+@@ -16,7 +17,8 @@ void BrtPreorderOwnerInventory(SDK::AGameMode* gameMode, SDK::APBPlayerControlle
+         if (brt::preorder::HasPending(player, owner)) return;
+         const bool alreadySelected = owner->HasSelectedRole();
+         const auto steam = owner->GetDefaultIDStr().ToString();
+-        const auto menu = brt::reconnect::ReadMenu(*room, steam, *player);
++        auto proof=brt::witness::Allow(*gameMode,*player,*room,steam);if(!proof)return;
++        const auto menu = brt::reconnect::ReadMenu(*room, steam, *player,*proof);
+         if (!menu) {
+             brt::reconnect::WaitForDisconnect(*gameMode,*player,room->RoomId(),steam);
+             return;
+@@ -25,9 +27,9 @@ void BrtPreorderOwnerInventory(SDK::AGameMode* gameMode, SDK::APBPlayerControlle
+         if (player->PlayerState != owner || !player->NetConnection ||
+             player->NetConnection->PlayerController != player || owner->GetDefaultIDStr().ToString() != steam) return;
+         brt::grapple::BindVerified(gameMode, player, steam);
+-        auto* login = brt::reconnect::connections.VerifiedEntry(menu->member.connection);
++        auto* login = brt::reconnect::VerifiedEntry(menu->member.connection);
+         if (!login) return;
+-        if (!login->birthReady) login->birthReady = BrtWatchOwnerBirth(player, *room, steam, *rows);
++        if (!login->birthReady) login->birthReady = BrtWatchOwnerBirth(player, *room, steam, menu->member.connection, *rows);
+         if (login->menuHandled) return;
+         if (alreadySelected || owner->HasSelectedRole()) {
+             login->menuHandled = true;
+@@ -35,13 +37,14 @@ void BrtPreorderOwnerInventory(SDK::AGameMode* gameMode, SDK::APBPlayerControlle
+         }
+ 
+         if (brt::preorder::Queue(player, owner, *room, menu->member, *rows))
+-            brt::field_menu::Bind();
++            brt::field_menu::Bind(steam);
+     } catch (const std::exception&) {
+         // 本机档案未就绪、不是房主或资源不可用时，让正常的游戏登录流程继续。
+     }
  }
+ 
+ void BrtTickPendingOwnerReconnect() noexcept {
++    brt::witness::Tick();
+     brt::reconnect::Tick();
+     brt::preorder::Tick();
+ }
+diff --git a/ProjectReboundMainDLL/BrtInventory/PreorderReady.hpp b/ProjectReboundMainDLL/BrtInventory/PreorderReady.hpp
+index fbbe8e6..b185e90 100644
 --- a/ProjectReboundMainDLL/BrtInventory/PreorderReady.hpp
 +++ b/ProjectReboundMainDLL/BrtInventory/PreorderReady.hpp
 @@ -30,9 +30,12 @@ struct Pending {
@@ -201,218 +343,114 @@
  }
 +inline void Tick() noexcept { const auto list=detail::orders;for(const auto& [_,item]:list)TickOne(item); }
  }
---- a/ProjectReboundMainDLL/BrtInventory/OwnerFieldMenu.hpp
-+++ b/ProjectReboundMainDLL/BrtInventory/OwnerFieldMenu.hpp
-@@ -5,16 +5,18 @@
- 
- namespace brt::field_menu {
- using Snapshot = preorder::detail::Pending;
--inline std::shared_ptr<Snapshot> initial;
--inline void Bind() { initial = preorder::detail::pending; }
-+inline std::map<std::string,std::shared_ptr<Snapshot>> initial;
-+inline void Bind(const std::string& id) {initial[id]=preorder::detail::orders.at(id);}
- 
- inline void ControllerEvent(SDK::UObject* object, const std::string& event) noexcept {
-     if (!object || preorder::detail::ticking) return;
-     const bool edit = event == "Function ProjectBoundary.PBPlayerController.ServerPreOrderInventory";
-     if (!edit && event != "Function ProjectBoundary.PBPlayerController.ServerConfirmRoleSelection") return;
-     try {
--        if (initial && initial->key.controller.Object() == object) initial.reset();
--        const auto p = preorder::detail::pending;
-+        for(auto it=initial.begin();it!=initial.end();){if(it->second->key.controller.Object()==object)it=initial.erase(it);else ++it;}
-+        auto found=std::find_if(preorder::detail::orders.begin(),preorder::detail::orders.end(),[&](const auto& x){return x.second->key.controller.Object()==object;});
-+        if(found==preorder::detail::orders.end())return;
-+        const auto p=found->second;
-         if (!p || p->key.controller.Object() != object) return;
-         preorder::detail::Finish(p);
-         preorder::detail::Log("cancelled", edit ? "native-player-order" : "native-role-confirmed");
-@@ -25,14 +27,16 @@ using Args = SDK::Params::PBPlayerState_ClientInitFieldMod;
- using Output = Packet<Args, SDK::FPBInventoryNetworkConfig>;
- inline std::unique_ptr<Output> Prepare(SDK::UObject* object, void* params) noexcept {
-     try {
--        const auto p = initial;
-+        auto it=std::find_if(initial.begin(),initial.end(),[&](const auto& x){return x.second->key.state.Object()==object;});
-+        if(it==initial.end())return {};
-+        const auto p=it->second;
-         if (!object || !params || !p || p->key.state.Object() != object) return {};
-         // 只准备这个连接的首次菜单。构建失败或随后发生手选，也不会重播旧快照。
--        initial.reset();
-+        initial.erase(it);
-         struct StopOrders {
-             const std::shared_ptr<Snapshot>& p;
-             ~StopOrders() {
--                if (preorder::detail::pending == p) {
-+                if (preorder::detail::Active(p)) {
-                     preorder::detail::Finish(p);
-                     preorder::detail::Log("cancelled", "hand-menu-opened");
-                 }
-@@ -46,7 +50,7 @@ inline std::unique_ptr<Output> Prepare(SDK::UObject* object, void* params) noexc
-         if (!c || !c->IsA(SDK::APBPlayerController::StaticClass())) return {};
-         auto* pc = static_cast<SDK::APBPlayerController*>(c);
-         const auto key = preorder::detail::KeyFor(pc, state);
--        if (!key || !(*key == p->key) || !reconnect::connections.VerifiedEntry(p->member.connection) ||
-+        if (!key || !(*key == p->key) || !reconnect::VerifiedEntry(p->member.connection) ||
-             state->HasSelectedRole() || state->GetDefaultIDStr().ToString() != p->member.steam) {
-             preorder::detail::Log("field-menu-stock", "owner-changed-or-selected"); return {};
-         }
-@@ -55,8 +59,8 @@ inline std::unique_ptr<Output> Prepare(SDK::UObject* object, void* params) noexc
-         auto out = Build(*static_cast<const Args*>(params), p->rows, preorder::detail::Name, slots);
-         if (!out) preorder::detail::Log("field-menu-stock", "invalid-or-no-eligible-roles");
-         // 只在初始回包交给玩家之前尝试原有检查；之后不再从 Tick 向手选菜单补写旧配置。
--        else if (out->restored == 6 && preorder::detail::pending == p) {
--            preorder::Tick();
-+        else if (out->restored == 6 && preorder::detail::Active(p)) {
-+            preorder::TickOne(p);
-             if (p->key.controller.Object() != pc || p->key.state.Object() != state ||
-                 pc->PlayerState != state || pc->NetConnection != p->key.transport.Object() ||
-                 pc->NetConnection->PlayerController != pc || state->HasSelectedRole()) return {};
---- a/ProjectReboundMainDLL/BrtInventory/Birth.hpp
-+++ b/ProjectReboundMainDLL/BrtInventory/Birth.hpp
-@@ -4,7 +4,7 @@
- namespace SDK { class APBPlayerController; class UObject; }
- namespace brt::spawn { class RoomHttp; }
- bool BrtWatchOwnerBirth(SDK::APBPlayerController* pc, const brt::spawn::RoomHttp& room,
--                        const std::string& steam, const std::vector<brt::spawn::SavedMenuRole>& rows) noexcept;
-+                        const std::string& steam, const std::string& connection, const std::vector<brt::spawn::SavedMenuRole>& rows) noexcept;
- void BrtTickOwnerBirth() noexcept;
- // 在原生确认干员之前调用；只处理已核验的本机房主。
- void BrtArchiveBeforeConfirm(SDK::UObject* controller, void* params) noexcept;
---- a/ProjectReboundMainDLL/BrtInventory/Birth.cpp
-+++ b/ProjectReboundMainDLL/BrtInventory/Birth.cpp
-@@ -47,7 +47,8 @@ struct Watched {
-     std::array<APBWeapon*, 2> fetchedActors{};
-     std::uint64_t archiveRequests{};
- };
--std::shared_ptr<Watched> watched;
-+std::map<std::string,std::shared_ptr<Watched>> sessions;
-+bool Current(const Watched& s){auto it=sessions.find(s.member.steam);return it!=sessions.end() && it->second.get()==&s;}
- 
- void Skipped(std::uint64_t life, const char* reason) {
-     std::printf("[BRT-INVENTORY] newborn-skipped life=%llu reason=%s\n",
-@@ -212,7 +213,7 @@ BirthStep ApplyAtBirth(Watched& session, APBPlayerController& pc, APBPlayerState
-         const Weapon* plans[]{&loadout.primary, &loadout.secondary};
-         return brt::birth::VerifyOccupied(found->actors, [&](unsigned i, APBWeapon* weapon) {
-             const auto valid = BirthStatus(session, pc, state, pawn);
--            if (watched.get() != &session || valid.action != brt::owner_birth::Action::Ready) {
-+            if (!Current(session) || valid.action != brt::owner_birth::Action::Ready) {
-                 Skipped(session.life, valid.action == brt::owner_birth::Action::Ready ? "owner-session-replaced" : valid.reason);
-                 return false;
-             }
-@@ -310,7 +311,9 @@ std::optional<Loadout> ReadPlan(const std::string& reply, const Selection& chose
- // 在原生确认干员之前，对已核验的本机房主补上这名干员当前主副枪的保存配置，随后由原生出生流程自己建枪和复制。
- void BrtArchiveBeforeConfirm(SDK::UObject* controller, void* params) noexcept {
-     try {
--        const auto session = watched;
-+        auto it=std::find_if(sessions.begin(),sessions.end(),[&](const auto& row){return row.second->identity==controller;});
-+        if(it==sessions.end())return;
-+        const auto session=it->second;
-         if (!session || !controller || !params || controller != session->identity ||
-             UKismetSystemLibrary::Conv_SoftObjectReferenceToObject(session->owner) != controller ||
-             !controller->IsA(APBPlayerController::StaticClass())) return;
-@@ -372,16 +375,11 @@ void BrtArchiveBeforeConfirm(SDK::UObject* controller, void* params) noexcept {
- }
- 
- bool BrtWatchOwnerBirth(SDK::APBPlayerController* pc, const brt::spawn::RoomHttp& room,
--                        const std::string& steam, const std::vector<brt::spawn::SavedMenuRole>& rows) noexcept {
-+                        const std::string& steam, const std::string& connection, const std::vector<brt::spawn::SavedMenuRole>& rows) noexcept {
-     try {
-         if (!pc || !pc->HasAuthority() || !pc->PlayerState || !pc->PlayerState->IsA(APBPlayerState::StaticClass())) return false;
-         auto* state = static_cast<APBPlayerState*>(pc->PlayerState);
-         if (state->GetDefaultIDStr().ToString() != steam) return false;
--        GUID guid{};
--        wchar_t formatted[40]{};
--        if (FAILED(CoCreateGuid(&guid)) || StringFromGUID2(guid, formatted, 40) != 39) return false;
--        Name connection;
--        for (unsigned i = 1; i < 37; ++i) connection.push_back(static_cast<char>(formatted[i]));
-         Member member{room.RoomId(), connection, steam};
-         auto next = std::make_shared<Watched>(Watched{UKismetSystemLibrary::Conv_ObjectToSoftObjectReference(pc),
-             pc, room, member, rows, std::make_unique<Consumer>(member), {}, 0, 0, false});
-@@ -389,20 +387,20 @@ bool BrtWatchOwnerBirth(SDK::APBPlayerController* pc, const brt::spawn::RoomHttp
-         next->loginState = state;
-         next->loginTransport = pc->NetConnection;
-         if (!pc->GetPBCharacter()) next->window.Wait(CurrentCounts(*state), UGameplayStatics::GetTimeSeconds(pc));
--        watched = std::move(next);
-+        sessions[steam]=std::move(next);
-         return true;
-     } catch (const std::exception&) { return false; }
- }
- 
--void BrtTickOwnerBirth() noexcept {
--    auto session = watched;
-+static void TickSession(std::shared_ptr<Watched> session) noexcept {
-+    if(!Current(*session))return;
-     if (!session || session->inTick) return;
-     session->inTick = true;
-     struct Reset { bool& bit; ~Reset() { bit = false; } } reset{session->inTick};
-     try {
-         auto* object = UKismetSystemLibrary::Conv_SoftObjectReferenceToObject(session->owner);
-         if (object != session->identity || !object || !object->IsA(APBPlayerController::StaticClass())) {
--            watched.reset();
-+            if(Current(*session))sessions.erase(session->member.steam);
-             return;
-         }
-         auto& pc = *static_cast<APBPlayerController*>(object);
-@@ -437,9 +435,11 @@ void BrtTickOwnerBirth() noexcept {
-             session->fetchedReply.clear();
-             session->fetchedActors = {};
-         }
--        if (state.GetDefaultIDStr().ToString() != session->member.steam) { watched.reset(); return; }
-+        if (state.GetDefaultIDStr().ToString() != session->member.steam) { if(Current(*session))sessions.erase(session->member.steam); return; }
-         try {
-             if (ApplyAtBirth(*session, pc, state, *pawn, first) == BirthStep::Finished) session->window.Finish();
-         } catch (const std::exception&) { session->window.Finish(); Skipped(session->life,"local-archive-unavailable"); }
-     } catch (const std::exception&) {}
- }
-+
-+void BrtTickOwnerBirth() noexcept { const auto list=sessions;for(const auto& [_,s]:list)TickSession(s); }
---- a/ProjectReboundMainDLL/BrtInventory/OwnerLogin.cpp
-+++ b/ProjectReboundMainDLL/BrtInventory/OwnerLogin.cpp
-@@ -2,6 +2,7 @@
- #include "../BrtGrapple/Observer.hpp"
+diff --git a/ProjectReboundMainDLL/BrtInventory/Reconnect.hpp b/ProjectReboundMainDLL/BrtInventory/Reconnect.hpp
+index e14f010..0802483 100644
+--- a/ProjectReboundMainDLL/BrtInventory/Reconnect.hpp
++++ b/ProjectReboundMainDLL/BrtInventory/Reconnect.hpp
+@@ -1,5 +1,6 @@
+ #pragma once
+ #include "ConnectionBook.hpp"
++#include <map>
+ #include "LoginRows.hpp"
  #include "SDK/ProjectBoundary_classes.hpp"
- #include "Retry.hpp"
-+#include "PartyWitness.hpp"
- #include "PreorderReady.hpp"
- #include "OwnerFieldMenu.hpp"
- #include <cstdio>
-@@ -16,7 +17,8 @@ void BrtPreorderOwnerInventory(SDK::AGameMode* gameMode, SDK::APBPlayerControlle
-         if (brt::preorder::HasPending(player, owner)) return;
-         const bool alreadySelected = owner->HasSelectedRole();
-         const auto steam = owner->GetDefaultIDStr().ToString();
--        const auto menu = brt::reconnect::ReadMenu(*room, steam, *player);
-+        auto proof=brt::witness::Allow(*gameMode,*player,*room,steam);if(!proof)return;
-+        const auto menu = brt::reconnect::ReadMenu(*room, steam, *player,*proof);
-         if (!menu) {
-             brt::reconnect::WaitForDisconnect(*gameMode,*player,room->RoomId(),steam);
-             return;
-@@ -25,9 +27,9 @@ void BrtPreorderOwnerInventory(SDK::AGameMode* gameMode, SDK::APBPlayerControlle
-         if (player->PlayerState != owner || !player->NetConnection ||
-             player->NetConnection->PlayerController != player || owner->GetDefaultIDStr().ToString() != steam) return;
-         brt::grapple::BindVerified(gameMode, player, steam);
--        auto* login = brt::reconnect::connections.VerifiedEntry(menu->member.connection);
-+        auto* login = brt::reconnect::VerifiedEntry(menu->member.connection);
-         if (!login) return;
--        if (!login->birthReady) login->birthReady = BrtWatchOwnerBirth(player, *room, steam, *rows);
-+        if (!login->birthReady) login->birthReady = BrtWatchOwnerBirth(player, *room, steam, menu->member.connection, *rows);
-         if (login->menuHandled) return;
-         if (alreadySelected || owner->HasSelectedRole()) {
-             login->menuHandled = true;
-@@ -35,13 +37,14 @@ void BrtPreorderOwnerInventory(SDK::AGameMode* gameMode, SDK::APBPlayerControlle
-         }
  
-         if (brt::preorder::Queue(player, owner, *room, menu->member, *rows))
--            brt::field_menu::Bind();
-+            brt::field_menu::Bind(steam);
-     } catch (const std::exception&) {
-         // 本机档案未就绪、不是房主或资源不可用时，让正常的游戏登录流程继续。
+@@ -19,7 +20,16 @@ struct Identity {
+         return UKismetSystemLibrary::IsValid(object) && *this == Identity(object) ? object : nullptr;
      }
+ };
+-inline ConnectionBook<Identity> connections;
++inline std::map<std::string,ConnectionBook<Identity>> books;
++inline ConnectionBook<Identity>::Entry* VerifiedEntry(const std::string& id){
++    for(auto& [_,book]:books)if(auto* entry=book.VerifiedEntry(id))return entry;
++    return nullptr;
++}
++inline std::string ConnectionFor(const std::string& steam,APBPlayerController& pc){
++    auto it=books.find(steam);if(it==books.end())return {};
++    const auto& id=it->second.Confirmed();const auto* entry=it->second.VerifiedEntry(id);
++    return entry && pc.NetConnection && entry->controller==Identity(&pc) && entry->transport==Identity(pc.NetConnection)?id:"";
++}
+ 
+ inline bool Disconnected(const Identity& controller, const Identity& transport) {
+     auto* old = static_cast<APBPlayerController*>(controller.Object());
+@@ -39,13 +49,15 @@ struct Menu {
+     spawn::Member member;
+     std::vector<spawn::SavedMenuRole> rows;
+ };
+-inline std::optional<Menu> ReadMenu(const spawn::RoomHttp& room, const std::string& steam, APBPlayerController& pc) {
++inline std::optional<Menu> ReadMenu(const spawn::RoomHttp& room, const std::string& steam, APBPlayerController& pc,const std::string& proof) {
+     auto* net = pc.NetConnection;
+     if (!login::IsSteamAccount(steam) || pc.IsActorBeingDestroyed() || !UKismetSystemLibrary::IsValid(net) ||
+         net->PlayerController != &pc) return {};
+     const Identity controller(&pc), transport(net);
+     if (!controller.Valid() || !transport.Valid()) return {};
+-    auto* user = connections.Start(room.RoomId(),steam,controller,transport,Disconnected,NewRequest);
++    if(books.find(steam)==books.end() && books.size()>=32)return {};
++    auto& connections=books[steam];
++    auto* user = connections.Start(room.RoomId(),steam,controller,transport,Disconnected,[&]{return proof.empty()?NewRequest():proof;});
+     if (!user) return {};
+     spawn::Member member{room.RoomId(),user->request,steam};
+     const auto predecessor = user->previous;
+@@ -53,6 +65,7 @@ inline std::optional<Menu> ReadMenu(const spawn::RoomHttp& room, const std::stri
+     try { doc = room.ReconnectMenu(member,predecessor); }
+     catch (const spawn::RoomHttpStatus& error) {
+         // 上一次 PostLogin 如在服务器收到请求之前断线，使用最近已回读的前任重试。
++        if (error.status == 403 && !user->verified) books.erase(steam);
+         if (error.status != 409 || user->verified || predecessor == connections.Confirmed()) throw;
+         used = connections.Confirmed();
+         doc = room.ReconnectMenu(member,used);
+diff --git a/ProjectReboundMainDLL/BrtInventory/Retry.hpp b/ProjectReboundMainDLL/BrtInventory/Retry.hpp
+index 8dfb062..cb82af3 100644
+--- a/ProjectReboundMainDLL/BrtInventory/Retry.hpp
++++ b/ProjectReboundMainDLL/BrtInventory/Retry.hpp
+@@ -7,32 +7,34 @@ struct PendingLogin {
+     Identity mode, controller, transport;
+     std::string room, owner;
+ };
+-inline std::optional<PendingLogin> pending;
++inline std::map<std::string,PendingLogin> waiting;
+ 
+ inline void WaitForDisconnect(AGameMode& mode, APBPlayerController& pc, const std::string& room, const std::string& owner) {
+     auto* wire=pc.NetConnection;
+     if (!UKismetSystemLibrary::IsValid(wire) || wire->PlayerController!=&pc) return;
+     const Identity controller(&pc), transport(wire);
+-    if (!connections.IsDifferentVerifiedSession(room,owner,controller,transport)) return;
+-    if (pending && pending->controller==controller && pending->transport==transport) return;
+-    pending.emplace(PendingLogin{Identity(&mode),controller,transport,room,owner});
++    auto it=books.find(owner);if(it==books.end())return;
++    if (!it->second.IsDifferentVerifiedSession(room,owner,controller,transport)) return;
++    waiting.insert_or_assign(owner,PendingLogin{Identity(&mode),controller,transport,room,owner});
  }
  
- void BrtTickPendingOwnerReconnect() noexcept {
-+    brt::witness::Tick();
-     brt::reconnect::Tick();
-     brt::preorder::Tick();
+ inline void Tick() noexcept {
+-    if (!pending) return;
++    const auto pendingList=waiting;
++    for(const auto& [owner,value]:pendingList){auto pending=&value;
+     try {
+         auto* pc=static_cast<APBPlayerController*>(pending->controller.Object());
+         auto* mode=static_cast<AGameMode*>(pending->mode.Object());
+         if (!pc || !mode || mode->IsActorBeingDestroyed() || !pc->HasAuthority() || pc->IsActorBeingDestroyed() ||
+             !pc->NetConnection || pc->NetConnection!=pending->transport.Object() || pc->NetConnection->PlayerController!=pc || !pc->PlayerState ||
+-            !pc->PlayerState->IsA(APBPlayerState::StaticClass())) { pending.reset(); return; }
+-        if (!connections.IsDifferentVerifiedSession(pending->room,pending->owner,pending->controller,pending->transport)) {
+-            pending.reset();
+-            return;
++            !pc->PlayerState->IsA(APBPlayerState::StaticClass())) { waiting.erase(owner);continue; }
++        auto it=books.find(owner);
++        if(it==books.end() || !it->second.IsDifferentVerifiedSession(pending->room,pending->owner,pending->controller,pending->transport)) {
++            waiting.erase(owner);continue;
+         }
+-        if (!connections.PreviousIsDetached(Disconnected)) return;
+-        pending.reset();
++        if (!it->second.PreviousIsDetached(Disconnected)) continue;
++        waiting.erase(owner);
+         BrtPreorderOwnerInventory(mode,pc);
+-    } catch(const std::exception&) { pending.reset(); }
++    } catch(const std::exception&) { waiting.erase(owner); }
++    }
  }
+ }
+diff --git a/ProjectReboundMainDLL/BrtInventory/RoomHttp.hpp b/ProjectReboundMainDLL/BrtInventory/RoomHttp.hpp
+index 59732f6..063aeca 100644
 --- a/ProjectReboundMainDLL/BrtInventory/RoomHttp.hpp
 +++ b/ProjectReboundMainDLL/BrtInventory/RoomHttp.hpp
 @@ -18,6 +18,7 @@ public:
@@ -423,26 +461,8 @@
      void Settle(const Json& snapshot) const { Post(L"career-settle",snapshot,204); }
      std::string OwnerBirthPlan(const Member& authenticated, std::uint64_t sequence, const Selection& chosen) const;
      std::string ReconnectMenu(const Member& member, const Name& previous) const;
---- a/ProjectReboundMainDLL/BrtInventory/CareerSettlement.hpp
-+++ b/ProjectReboundMainDLL/BrtInventory/CareerSettlement.hpp
-@@ -1,5 +1,9 @@
- #pragma once
- #include "RoomHttp.hpp"
-+#include "Reconnect.hpp"
-+#ifdef GetCommandLine
-+#undef GetCommandLine
-+#endif
- #include "SDK/ProjectBoundary_parameters.hpp"
- #include <chrono>
- #include <thread>
-@@ -29,6 +33,7 @@ inline void Observe(SDK::UObject* object, void* args) {
-             ? "unknown" : (team == winner ? "win" : "loss");
-         auto body = brt::spawn::Json{{"player",ps->GetDefaultIDStr().ToString()},
-             {"kills",ps->NumKills},{"deaths",ps->NumDeaths},{"outcome",outcome}};
-+        if(GetEnvironmentVariableW(L"BRT_SHARED_ROOM",nullptr,0)){auto key=reconnect::ConnectionFor(ps->GetDefaultIDStr().ToString(),*pc);if(key.empty())return;body["connectionId"]=key;}
-         std::thread([room=*room,body=std::move(body)] {
-             for (int attempt=0; attempt<3; ++attempt) {
-                 try { room.Settle(body); return; } catch (...) { std::this_thread::sleep_for(std::chrono::milliseconds(200)); }
+diff --git a/ProjectReboundMainDLL/Hooking/ClientHooks.cpp b/ProjectReboundMainDLL/Hooking/ClientHooks.cpp
+index b197593..7b0dd15 100644
 --- a/ProjectReboundMainDLL/Hooking/ClientHooks.cpp
 +++ b/ProjectReboundMainDLL/Hooking/ClientHooks.cpp
 @@ -2,6 +2,7 @@
@@ -453,11 +473,11 @@
  #include "HookCore.h"
  #include "../BrtInventory/Airlock.hpp"
  #include "../BrtInventory/OwnerCooldown.hpp"
-@@ -26,6 +27,7 @@ void BrtRoleConfirmed(SDK::UObject* sender, const SDK::FName& role);
+@@ -35,6 +36,7 @@ void BrtTitleMenuReady();
  void ProcessEventHookClient(UObject *Object, UFunction *Function, void *Parms)
  {
      const FCachedProcessEventInfo& EventInfo = GetProcessEventInfo(Function);
-+    if (brt::witness::Receive(Object,EventInfo.FullName,Parms))return;
-     if (brt::airlock::Receive(Object, EventInfo.FullName, Parms)) return;
++    if (brt::witness::Receive(Object, EventInfo.FullName, Parms)) return;
+     if (brt::airlock::Receive(Object, EventInfo.FullName, Parms, BrtHeadRadar::CurrentLocalRoom)) return;
      if (brt::hook_delivery::Receive(Object, EventInfo.FullName, Parms)) return;
- 
+     if (brt::capture::Receive(Object, EventInfo.FullName, Parms, BrtHeadRadar::CurrentLocalRoom)) return;

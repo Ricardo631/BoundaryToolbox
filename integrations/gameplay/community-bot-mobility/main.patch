@@ -1,0 +1,62 @@
+--- a/ProjectReboundMainDLL/Hooking/ServerEventHooks.cpp
++++ b/ProjectReboundMainDLL/Hooking/ServerEventHooks.cpp
+@@ -15,6 +15,8 @@
+ #include "../BrtInventory/OwnerFieldMenu.hpp"
+ #include "../BrtInventory/Birth.hpp"
+ #include "../SDK/Engine_parameters.hpp"
++#include "../BrtInventory/BotMobilityLoadout.hpp"
++#include "../Config/Config.h"
+ 
+ extern uintptr_t BaseAddress;
+ extern LibReplicate* libReplicate;
+@@ -160,6 +162,12 @@
+                       Character->CurrentLeftLauncher || Character->CurrentRightLauncher ||
+                       Character->CurrentMeleeWeapon))
+         return;
++    if (Config.IsPvE && Loadout)
++        if (auto config = brt::bot_mobility::WithEquipment(Character, *static_cast<const FPBRoleNetworkConfig*>(Loadout)))
++        {
++            BrtBuildLoadoutHook.call<void>(Character, &*config);
++            return;
++        }
+     BrtBuildLoadoutHook.call<void>(Character, Loadout);
+ }
+ 
+--- a/ProjectReboundMainDLL/Hooking/ServerLogicHooks.cpp
++++ b/ProjectReboundMainDLL/Hooking/ServerLogicHooks.cpp
+@@ -1,3 +1,4 @@
+ #include "../BrtInventory/BotShoulder.hpp"
++#include "../BrtInventory/PlayerDash.hpp"
+ // ServerLogicHooks.cpp
+ // Tick-driven server hooks: TickFlushHook, PostLogin, replication batching,
+@@ -210,5 +211,8 @@
+         // Drive LateJoin state machine
+         if (gLateJoinManager)
+             gLateJoinManager->Tick(DeltaTime);
+-        if (Config.IsPvE) brt::bot_shoulder::Tick(World);
++        if (Config.IsPvE) {
++            brt::player_dash::Server(NetDriver);
++            brt::bot_shoulder::Tick(World);
++        }
+     }
+--- a/ProjectReboundMainDLL/Client/UIShake.cpp
++++ b/ProjectReboundMainDLL/Client/UIShake.cpp
+@@ -7,5 +7,6 @@
+ #include "SparrowReticle.hpp"
+ #include "GrappleInput.hpp"
+ #include "MarkedHeadRadar.hpp"
++#include "../BrtInventory/PlayerDash.hpp"
+ #include "../BrtInventory/TransitJournal.hpp"
+ #include <cmath>
+@@ -63,6 +64,11 @@
+     auto* Char = static_cast<APBCharacter*>(Object);
+     if (!Char || !Char->IsLocallyControlled())
+         return;
++    if (BrtHeadRadar::extraRoom.origin) {
++        if (auto* jet = brt::player_dash::StockJet(Char); jet && BrtHeadRadar::InScope(Char) &&
++            BrtHeadRadar::CurrentLocalRoom(Char,UGameplayStatics::GetGameState(Char)))
++            brt::player_dash::Extend(jet);
++    }
+ 
+     uint8 bIsRunning = Char->bIsRunning;
+     ECharacterStatus charStatus = Char->GetCurrentCharacterStatus();

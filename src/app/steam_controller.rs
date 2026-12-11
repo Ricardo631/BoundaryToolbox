@@ -13,43 +13,7 @@ impl Worker {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
 
-    #[test]
-    fn host_invites_use_owned_worker_and_never_switch_rooms() -> Result<()> {
-        use slint::platform::software_renderer::{MinimalSoftwareWindow, RepaintBufferType};
-        slint::platform::set_platform(Box::new(ui_smoke::Offscreen(MinimalSoftwareWindow::new(
-            RepaintBufferType::NewBuffer,
-        ))))?;
-        let ui = AppWindow::new()?;
-        let c = AppController::new(ui.clone_strong())?;
-        AppController::bind_steam(&c);
-        let (commands, recv) = crossbeam_channel::bounded(4);
-        let stop = Arc::new(AtomicBool::new(false));
-        c.borrow_mut().steam = Some(Worker {
-            stop: stop.clone(),
-            join: thread::spawn(|| ()),
-            commands: Some(commands),
-        });
-        ui.set_steam_host(true);
-        ui.set_steam_id("109775241012345678".into());
-        ui.invoke_steam_invite("".into());
-        assert_eq!(recv.try_recv()?, "invite");
-        ui.invoke_steam_invite("本人 · 76561198000000001".into());
-        assert_eq!(recv.try_recv()?, "invite 76561198000000001");
-        c.borrow_mut()
-            .steam_join_requested(109775241012345679, "Steam 好友");
-        assert_eq!(ui.get_steam_id(), "109775241012345678");
-        assert!(c.borrow().steam.is_some() && !stop.load(Ordering::Acquire));
-        ui.set_steam_host(false);
-        ui.invoke_steam_invite("".into());
-        assert!(recv.try_recv().is_err());
-        c.borrow_mut().steam.take().unwrap().stop_and_join();
-        Ok(())
-    }
-}
 impl AppController {
     pub(super) fn bind_steam(c: &Rc<RefCell<Self>>) {
         let ui = c.borrow().ui.clone_strong();

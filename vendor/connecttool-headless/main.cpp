@@ -216,11 +216,6 @@ int main(int argc,char **argv) {
   std::cout.rdbuf(std::cerr.rdbuf());
   std::wcout.rdbuf(std::wcerr.rdbuf());
   if(argc==2 && std::string_view(argv[1])=="--version"){emit("version " BRT_RELEASE_VERSION);return 0;}
-  if(argc==2 && std::string_view(argv[1])=="--probe-stdio"){
-    emit("version 1");
-    try { for (;;) { if(input()) emit("idle"); std::this_thread::sleep_for(20ms); } }
-    catch(const Stop &) { emit("closed"); return 0; }
-  }
   bool host=argc==3 && std::string_view(argv[1])=="create";
   uint64_t arg=argc==3?number(argv[2]):0;
   bool listen=argc==2 && std::string_view(argv[1])=="listen";

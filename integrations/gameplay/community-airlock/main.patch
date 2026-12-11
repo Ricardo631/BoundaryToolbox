@@ -8,11 +8,12 @@
  #include "../Core/GameOffsets.h"
  #include "../Logging/LogManager.h"
  #include "../Server/NetDriverAccess.h"
-@@ -42,6 +43,8 @@
+@@ -42,6 +43,9 @@
      if (EventInfo.FullName == "Function ProjectBoundary.PBPlayerController.ServerConfirmRoleSelection")
          BrtArchiveBeforeConfirm(Object, Parms);
      brt::field_menu::ControllerEvent(Object, EventInfo.FullName);
 +    if (brt::airlock::DuplicateHatch(Object, EventInfo.FullName, Parms)) return;
++    if (brt::airlock::DuplicateTransit(Object, EventInfo.FullName, Parms)) return;
 +    brt::airlock::Publish(Object, EventInfo.FullName, Parms);
      if (EventInfo.ServerKind == EServerProcessEventKind::MatchHasEnded)
      {

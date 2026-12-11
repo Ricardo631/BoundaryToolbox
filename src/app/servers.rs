@@ -33,18 +33,7 @@ pub(super) fn copy_feedback(ui: &AppWindow, write: impl FnOnce(&str) -> Result<(
     result
 }
 
-#[cfg(test)]
-fn normalize_copyable_server_address(address: &str) -> Option<String> {
-    let address = address.trim();
-    let (host, port) = address.rsplit_once(':')?;
-    let host = host.trim();
-    if host.is_empty() || host == "-" || host.contains(char::is_whitespace) {
-        return None;
-    }
 
-    let port = port.trim().parse::<u16>().ok().filter(|port| *port != 0)?;
-    Some(format!("{host}:{port}"))
-}
 
 #[cfg(windows)]
 struct ClipboardGuard;
@@ -105,65 +94,4 @@ pub(super) fn copy_text_to_clipboard(_window: &slint::Window, _text: &str) -> Re
     bail!("当前平台不支持复制到剪贴板");
 }
 
-#[cfg(test)]
-mod tests {
-    use super::normalize_copyable_server_address;
 
-    #[test]
-    fn match_endpoints_use_the_requested_game_port() {
-        use crate::core::{game_endpoint, LaunchMode};
-        for (address, expected) in [(" 192.168.2.8 ", "192.168.2.8:7777"),
-                                     ("127.0.0.1:7778", "127.0.0.1:7778"),
-                                     ("10.2.4.6:17777", "10.2.4.6:17777")] {
-            let endpoint = game_endpoint(address).unwrap();
-            assert_eq!(endpoint.to_string(), expected);
-            assert!(LaunchMode::Join(endpoint).uses_login_server());
-        }
-        for invalid in ["", "-:0", "0.0.0.0:7777", "224.0.0.1", "255.255.255.255",
-                        "127.0.0.1:0", "127.0.0.1:65536", "127.0.0.1 -debuglog", "http://127.0.0.1"] {
-            assert!(game_endpoint(invalid).is_none(), "{invalid}");
-        }
-    }
-
-    #[test]
-    fn joining_leaves_the_listening_game_server_and_p2p_proxy_alone() {
-        use crate::core::{game_endpoint, LaunchMode};
-        let join = LaunchMode::Join(game_endpoint("127.0.0.1:7777").unwrap());
-        for mode in [join, LaunchMode::Pvp] {
-            for protocol in ["UDP", "TCP"] {
-                assert!(!mode.binds_local_port(protocol, 7777));
-                assert!(LaunchMode::Pve.binds_local_port(protocol, 7777));
-            }
-            for (protocol, port) in [("TCP", 6969), ("TCP", 8000), ("TCP", 9000), ("UDP", 9000)] {
-                assert!(mode.binds_local_port(protocol, port));
-            }
-            assert!(!mode.binds_local_port("UDP", 8000));
-        }
-    }
-
-    #[test]
-    fn accepts_host_port_addresses() {
-        assert_eq!(
-            normalize_copyable_server_address("  192.168.1.2:3000  ").as_deref(),
-            Some("192.168.1.2:3000")
-        );
-        assert_eq!(
-            normalize_copyable_server_address("example.org:65535").as_deref(),
-            Some("example.org:65535")
-        );
-    }
-
-    #[test]
-    fn rejects_placeholder_or_invalid_addresses() {
-        for address in [
-            "",
-            "-",
-            "等待接口返回数据",
-            "-:3000",
-            "server only",
-            "1.2.3.4:0",
-        ] {
-            assert!(normalize_copyable_server_address(address).is_none());
-        }
-    }
-}

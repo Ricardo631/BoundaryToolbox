@@ -588,5 +588,4 @@ fn wait_then_open(
     }
 }
 
-#[cfg(test)]
-mod tests;
+

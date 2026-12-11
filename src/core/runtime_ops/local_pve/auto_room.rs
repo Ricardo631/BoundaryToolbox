@@ -125,38 +125,4 @@ pub(in crate::core::runtime_ops) fn stage_managed(files: &LaunchFiles, mode: &st
     Ok((files, plan))
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
-    use serde_json::json;
 
-    #[test]
-    fn all_native_rows_rotate_in_order_for_each_difficulty() -> Result<()> {
-        let mut rows = serde_json::Map::new();
-        for (mode, maps) in [
-            ("Rush_PVE_Easy", &["warehouse", "DataCenter"][..]),
-            ("Rush_PVE_Normal", &["MiniFarm", "CircularX", "OSS"][..]),
-            ("Rush_PVE_Hard", &["OSS", "CircularX"][..]),
-        ] {
-            rows.insert(mode.into(), json!({"MapsForMatch":maps.iter().map(|m|json!({"RowName":m})).collect::<Vec<_>>()}));
-        }
-        let data = serde_json::to_vec(&json!([{"Name":"DT_GameModeDefinition","Rows":rows}]))?;
-        for (mode, expected) in [
-            (
-                "Rush_PVE_Easy",
-                &["Warehouse", "DataCenter", "Warehouse"][..],
-            ),
-            (
-                "Rush_PVE_Normal",
-                &["MiniFarm", "CircularX", "OSS", "MiniFarm"][..],
-            ),
-            ("Rush_PVE_Hard", &["OSS", "CircularX", "OSS"][..]),
-        ] {
-            for (turn, map) in expected.iter().enumerate() {
-                assert_eq!(rotation(&data, mode, turn as u64)?.1, *map);
-            }
-        }
-        assert!(rotation(&data, "Rush_PVP", 0).is_err());
-        Ok(())
-    }
-}

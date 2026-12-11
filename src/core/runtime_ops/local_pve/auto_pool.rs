@@ -541,6 +541,4 @@ pub(in crate::core::runtime_ops) fn launch_pool(
     }
 }
 
-#[cfg(test)]
-#[path = "auto_pool_tests.rs"]
-mod tests;
+

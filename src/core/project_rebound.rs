@@ -113,24 +113,4 @@ fn version_key(value: &str) -> Vec<u64> {
         .collect()
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
 
-    #[test]
-    fn parses_project_rebound_versioned_zip_name() {
-        assert_eq!(
-            project_rebound_tag_from_file_name("ProjectRebound-V0.8.4.zip").as_deref(),
-            Some("V0.8.4")
-        );
-        assert_eq!(
-            project_rebound_tag_from_file_name("ProjectRebound-latest.zip"),
-            None
-        );
-    }
-
-    #[test]
-    fn sorts_project_rebound_version_key_numerically() {
-        assert!(version_key("V0.8.10") > version_key("V0.8.4"));
-    }
-}

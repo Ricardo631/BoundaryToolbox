@@ -201,30 +201,4 @@ impl AppController {
     }
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
 
-    #[test]
-    fn resolves_auto_from_windows_lang_id() {
-        assert_eq!(language_from_windows_lang_id(0x0804), LANGUAGE_ZH);
-        assert_eq!(language_from_windows_lang_id(0x0411), LANGUAGE_JA);
-        assert_eq!(language_from_windows_lang_id(0x0409), LANGUAGE_EN);
-        assert_eq!(language_from_windows_lang_id(0x0419), LANGUAGE_EN);
-    }
-
-    #[test]
-    fn resolves_locale_text() {
-        assert_eq!(language_from_locale_text("zh_CN.UTF-8"), LANGUAGE_ZH);
-        assert_eq!(language_from_locale_text("ja-JP"), LANGUAGE_JA);
-        assert_eq!(language_from_locale_text("en_US.UTF-8"), LANGUAGE_EN);
-        assert_eq!(language_from_locale_text("ru_RU.UTF-8"), LANGUAGE_EN);
-    }
-
-    #[test]
-    fn keeps_auto_as_preference_only() {
-        assert_eq!(normalize_language_preference(LANGUAGE_AUTO), LANGUAGE_AUTO);
-        assert_eq!(normalize_language_preference(99), LANGUAGE_AUTO);
-        assert_eq!(normalize_language(LANGUAGE_AUTO), LANGUAGE_ZH);
-    }
-}

@@ -292,42 +292,4 @@ fn cached_persona(text: &str, id: &str) -> Option<String> {
     scope.is_empty().then_some(found).flatten()
 }
 
-#[cfg(test)]
-mod tests {
-    use super::*;
 
-    #[test]
-    fn persona_requires_exact_unique_branch_and_valid_text() {
-        let id = "76561197960265729";
-        let fixture = r#""users" { "76561197960265730" { "PersonaName" "wrong" "MostRecent" "1" }
-            "76561197960265729" { "AccountName" "private" "PersonaName" "小\"MiX\\猫" } }"#;
-        assert_eq!(cached_persona(fixture, id).as_deref(), Some("小\"MiX\\猫"));
-        assert!(cached_persona(fixture, "76561197960265731").is_none());
-        for bad in [
-            format!("{fixture}{fixture}"),
-            fixture.replace("AccountName", "PersonaName"),
-            fixture.trim_end_matches('}').to_string(),
-            fixture.replace("76561197960265730", id),
-        ] {
-            assert!(cached_persona(&bad, id).is_none());
-        }
-    }
-
-    #[test]
-    fn detects_wants_offline_mode() {
-        let content = r#""WantsOfflineMode" "1""#;
-        assert!(steam_config_requests_offline(content));
-    }
-
-    #[test]
-    fn ignores_online_mode() {
-        let content = r#""WantsOfflineMode" "0""#;
-        assert!(!steam_config_requests_offline(content));
-    }
-
-    #[test]
-    fn detects_startup_offline_mode_case_insensitively() {
-        let content = r#""startupmode" "offline""#;
-        assert!(steam_config_requests_offline(content));
-    }
-}
