@@ -17,52 +17,9 @@ use windows::Win32::Storage::FileSystem::{
 use windows::core::PCWSTR;
 
 const PREFS_FILE_NAME: &str = "app_config.json";
-pub(super) const DEFAULT_VNT_SERVER: &str = "101.35.230.139:6660";
-
-/// 用户在联机页填写的持久化设置。
-#[derive(Debug, Clone, Serialize, Deserialize)]
-pub(crate) struct VntPrefs {
-    #[serde(default)]
-    pub server_text: String,
-    #[serde(default)]
-    pub server_options: Vec<String>,
-    #[serde(default)]
-    pub username: String,
-    #[serde(default)]
-    pub network_code: String,
-    #[serde(default)]
-    pub password: String,
-    #[serde(default = "default_no_tun", alias = "open_ports")]
-    pub no_tun: bool,
-    #[serde(default)]
-    pub no_punch: bool,
-    #[serde(default)]
-    pub compress: bool,
-    #[serde(default)]
-    pub rtx: bool,
-}
-
-impl Default for VntPrefs {
-    fn default() -> Self {
-        Self {
-            server_text: DEFAULT_VNT_SERVER.to_string(),
-            server_options: vec![DEFAULT_VNT_SERVER.to_string()],
-            username: String::new(),
-            network_code: String::new(),
-            password: String::new(),
-            no_tun: default_no_tun(),
-            no_punch: false,
-            compress: false,
-            rtx: false,
-        }
-    }
-}
-
 fn default_github_proxy_prefix() -> String {
     crate::core::DEFAULT_GITHUB_PROXY_PREFIX.to_string()
 }
-
-fn default_no_tun() -> bool { true }
 
 fn default_language_preference() -> i32 {
     crate::app::i18n::LANGUAGE_AUTO
@@ -82,8 +39,6 @@ pub(crate) struct AppPrefs {
     #[serde(default)]
     pub launch_pve_server: bool,
     #[serde(default)]
-    pub vnt: VntPrefs,
-    #[serde(default)]
     pub tutorial_completed: bool,
 }
 
@@ -95,7 +50,6 @@ impl Default for AppPrefs {
             github_proxy_prefix: default_github_proxy_prefix(),
             network_proxy_url: String::new(),
             launch_pve_server: false,
-            vnt: VntPrefs::default(),
             tutorial_completed: false,
         }
     }
@@ -150,7 +104,7 @@ impl AppPrefs {
         Ok(Some(backup))
     }
 
-    /// 补齐默认 VNT 服务器，并去掉空白/重复项。
+    /// 规范化语言和代理选项；旧版组网字段不再读取或保存。
     fn normalize(&mut self) {
         self.migrate_language_default();
         self.language = crate::app::i18n::normalize_language_preference(self.language);
@@ -158,32 +112,7 @@ impl AppPrefs {
             crate::core::normalize_github_proxy_prefix(&self.github_proxy_prefix);
         self.network_proxy_url = crate::core::normalize_network_proxy_url(&self.network_proxy_url);
 
-        let mut normalized = Vec::new();
-        for option in std::iter::once(self.vnt.server_text.as_str())
-            .chain(self.vnt.server_options.iter().map(String::as_str))
-            .chain(std::iter::once(DEFAULT_VNT_SERVER))
-        {
-            let option = option.trim();
-            if option.is_empty() {
-                continue;
-            }
-            if normalized
-                .iter()
-                .any(|existing: &String| existing.eq_ignore_ascii_case(option))
-            {
-                continue;
-            }
-            normalized.push(option.to_string());
-        }
 
-        self.vnt.server_options = normalized;
-        if self.vnt.server_text.trim().is_empty() {
-            self.vnt.server_text = DEFAULT_VNT_SERVER.to_string();
-        } else {
-            self.vnt.server_text = self.vnt.server_text.trim().to_string();
-        }
-        self.vnt.network_code = self.vnt.network_code.trim().to_string();
-        self.vnt.username = self.vnt.username.trim().to_string();
     }
 
     /// 19.19.90 之前的配置会把默认中文写成 language=0；升级后应迁到自动。
@@ -301,7 +230,6 @@ mod tests {
             github_proxy_prefix: String::new(),
             network_proxy_url: String::new(),
             launch_pve_server: false,
-            vnt: VntPrefs::default(),
             tutorial_completed: false,
         };
 
@@ -319,7 +247,6 @@ mod tests {
             github_proxy_prefix: String::new(),
             network_proxy_url: String::new(),
             launch_pve_server: false,
-            vnt: VntPrefs::default(),
             tutorial_completed: false,
         };
 

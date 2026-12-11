@@ -19,7 +19,12 @@ pub(in crate::core) mod room_attestation;
 pub(crate) mod legacy_client;
 
 const KIT: &[(&str, &[u8])] = &[
-    ("party-lobby.cjs", include_bytes!("../../integrations/party-match/party-lobby.cjs")),
+    ("party.cjs", include_bytes!("../../integrations/profile-runtime/party.cjs")),
+    ("party.proto", include_bytes!("../../integrations/profile-runtime/party.proto")),
+    ("party-runtime.cjs", include_bytes!("../../integrations/profile-runtime/party-runtime.cjs")),
+    ("party-link.cjs", include_bytes!("../../integrations/profile-runtime/party-link.cjs")),
+    ("career.cjs", include_bytes!("../../integrations/profile-runtime/career.cjs")),
+    ("career.patch", include_bytes!("../../integrations/profile-runtime/career.patch")),
     ("legacy-client.cjs", include_bytes!("../../integrations/loadout/legacy-client.cjs")),
     ("legacy-client.patch", include_bytes!("../../integrations/loadout/legacy-client.patch")),
     (
@@ -173,6 +178,17 @@ impl ManagedProfile {
         cmd.env("BRT_ARCHIVE_OWNER_HELPER", std::env::current_exe()?)
             .env("BRT_ARCHIVE_OWNER_GAME", &self.game_exe);
         configure_private_rooms(&mut cmd, host_dir)?;
+        let party = host_dir.join("party.local.json");
+        match fs::symlink_metadata(&party) {
+            Ok(m) => {
+                ordinary_dir(host_dir)?;
+                ensure!(m.is_file() && m.file_attributes() & REPARSE_POINT == 0 && m.len() <= 8192,
+                    "Party 配置必须为小于 8 KiB 的普通文件");
+                cmd.env("BRT_PARTY_CONFIG", fs::read_to_string(party)?);
+            }
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => {}
+            Err(e) => return Err(e.into()),
+        }
         if let Some(app) = self.app_dir.file_name().and_then(|v| v.to_str()).filter(|id| valid_id(id)) {
             let lease = host_dir.join("profile-runtime").join(format!("pve-ready-{app}.json"));
             if let Ok(key) = room_attestation::session_key(&lease) {
@@ -277,6 +293,8 @@ enum Prepared {
         app_dir: PathBuf,
         #[serde(rename = "loadoutDir")]
         loadout_dir: PathBuf,
+        #[serde(rename = "careerDir")]
+        career_dir: PathBuf,
         #[serde(rename = "sourceEntrySha256")]
         source_entry_sha256: String,
         #[serde(rename = "sourceStoreSha256")]
@@ -347,11 +365,17 @@ fn menu_sha(app: &Path) -> Result<String> {
     }
     let mut hash = Sha256::new();
     for name in [
+        "party.cjs",
+        "party.proto",
+        "party-runtime.cjs",
+        "party-link.cjs",
+        "career.cjs",
+        "game/proto/Response/eventtracking.proto",
+        "game/proto/Response/GetDataStatisticsInfoResponse.proto",
         "native-menu.cjs",
         "legacy-client.cjs",
         "session-progress.cjs",
         "ready-room.cjs",
-        "party-lobby.cjs",
         "room-spawn.cjs",
         "spawn-parts.cjs",
         "receiver-main.json",
@@ -468,6 +492,8 @@ pub(crate) fn prepare(installer_home: &Path, files: &LaunchFiles) -> Result<Prof
         .context("工具箱运行目录不存在")?;
     let root = home.join("profile-runtime");
     let storage = resolved_dir(&source.join("data/loadouts")).context("档案目录不可解析")?;
+    let career = source.join("data/career");
+    ensure!(resolved_dir(&career).is_some_and(|p| same_path(&p, &career)) && local_volume(&career) && !career.starts_with(&storage) && !storage.starts_with(&career), "生涯目录与原服务不符或与配装目录重叠");
     ensure!(
         local_volume(&storage) && local_volume(&home),
         "本机档案模式需要本地卷，不使用网络共享或映射网络盘"
@@ -500,11 +526,12 @@ pub(crate) fn prepare(installer_home: &Path, files: &LaunchFiles) -> Result<Prof
             Prepared::Managed {
                 app_dir,
                 loadout_dir,
+                career_dir,
                 source_entry_sha256,
                 source_store_sha256,
             } => {
                 ensure!(
-                    app_dir.is_absolute() && loadout_dir.is_absolute(),
+                    app_dir.is_absolute() && loadout_dir.is_absolute() && career_dir.is_absolute() && resolved_dir(&career_dir).is_some_and(|p| same_path(&p, &career)),
                     "档案服务需返回绝对路径"
                 );
                 ensure!(
@@ -580,6 +607,7 @@ fn resolved_dir(dir: &Path) -> Option<PathBuf> {
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
 struct Location {
+    career_dir: PathBuf,
     source: PathBuf,
     loadout_dir: PathBuf,
 }
@@ -640,7 +668,9 @@ fn owned_app(
     }
     let location: Location = serde_json::from_slice(&bytes).ok()?;
     let storage = resolved_dir(&source.join("data/loadouts"))?;
-    if !location.source.is_absolute()
+    let career = source.join("data/career");
+    if !location.career_dir.is_absolute() || !local_volume(&career) || !same_path(&resolved_dir(&location.career_dir)?, &career) || career.starts_with(&storage) || storage.starts_with(&career)
+        || !location.source.is_absolute()
         || !location.loadout_dir.is_absolute()
         || !local_volume(&storage)
         || !same_path(&location.source.canonicalize().ok()?, &source)

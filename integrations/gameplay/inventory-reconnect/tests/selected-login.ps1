@@ -7,7 +7,7 @@ foreach ($dir in @($unit, (Join-Path $unit 'SDK'), (Join-Path $out 'BrtGrapple')
 }
 Copy-Item -LiteralPath (Join-Path $CommunityModule 'BrtInventory/OwnerLogin.cpp') -Destination $unit
 Copy-Item -LiteralPath (Join-Path $PSScriptRoot 'selected-login-fixture.hpp') -Destination (Join-Path $unit 'OwnerLogin.hpp')
-foreach ($rel in @('BrtInventory/Retry.hpp','BrtInventory/SDK/ProjectBoundary_classes.hpp','BrtGrapple/Observer.hpp')) {
+foreach ($rel in @('BrtInventory/Retry.hpp','BrtInventory/PreorderReady.hpp','BrtInventory/OwnerFieldMenu.hpp','BrtInventory/PartyWitness.hpp','BrtInventory/SDK/ProjectBoundary_classes.hpp','BrtGrapple/Observer.hpp')) {
     [IO.File]::WriteAllText((Join-Path $out $rel), '#pragma once')
 }
 if (!(Get-Command cl.exe -ErrorAction SilentlyContinue)) {

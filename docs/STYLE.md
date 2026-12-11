@@ -35,12 +35,9 @@
 
 ```powershell
 cargo fmt --check
-$env:BOUNDARY_PAYLOAD_ROOT='C:\BrtWork\SDK\PVE一键启动包\边境'; cargo test --all-targets
-$env:BOUNDARY_PAYLOAD_ROOT='C:\BrtWork\SDK\PVE一键启动包\边境'; cargo clippy --all-targets -- -D warnings
 ```
 
 涉及安装、更新、payload 或启动流程时，再跑发布构建：
 
 ```powershell
-$env:BOUNDARY_PAYLOAD_ROOT='C:\BrtWork\SDK\PVE一键启动包\边境'; cargo build --release
 ```

@@ -1,0 +1,49 @@
+import { Workbench, Divider, Caption, Value, Command, Field } from "../components/workbench.slint";
+import { OnlineTabs } from "../header.slint";
+import { I18n } from "../i18n.slint";
+import { ComboBox } from "std-widgets.slint";
+
+export component SteamPage inherits Workbench {
+    in property <bool> busy;
+    in property <bool> active;
+    in property <bool> host;
+    in property <[string]> friends;
+    callback invite(string);
+    in property <bool> fixed;
+    in property <string> lobby;
+    in property <string> status;
+    in-out property <string> join-id;
+    in-out property <string> port;
+    in-out property <bool> pve;
+    callback create();
+    callback join();
+    callback leave();
+    callback copy-id();
+    callback switch-page(int);
+    OnlineTabs { network: true; busy: root.busy; switch-page(page) => { root.switch-page(page); } }
+    Caption { text: I18n.tr("Steam 好友联机 · 实验通道", "Steam friend lobby · experimental", "Steam フレンドルーム・試験版"); }
+    Value { text: I18n.tr("双方先登录 Steam 并互加好友。TUN 需要管理员权限，使用 10.252.254.0/24；请勿关闭防火墙。双方须拥有《边境》，请先打开 BRT 再接受邀请。", "Sign into Steam as friends. TUN needs elevation and 10.252.254.0/24. Keep your firewall on. Both accounts need Boundary. Open BRT before accepting invites.", "Steam フレンド登録が必要です。TUN は管理者権限と 10.252.254.0/24 を使用します。両方のアカウントで Boundary を所有し、招待を受ける前に BRT を起動してください。"); }
+    HorizontalLayout { spacing: 8px;
+        Command { label: "PvP"; emphasis: !root.pve; enabled: !root.active && !root.fixed; clicked => { root.pve = false; } }
+        Command { label: "PvE"; emphasis: root.pve; enabled: !root.active && !root.fixed; clicked => { root.pve = true; } }
+        Caption { text: "UDP"; }
+        Field { text <=> root.port; input-type: number; enabled: !root.active && !root.fixed; }
+        Command { label: I18n.tr("创建房间","Create room","作成"); emphasis: true; enabled: !root.active && !root.busy && !root.fixed; clicked => { root.create(); } }
+    }
+    Divider {}
+    HorizontalLayout { spacing: 8px;
+        Field { text <=> root.join-id; placeholder: "Steam Lobby ID"; enabled: !root.active; }
+        Command { label: I18n.tr("加入房间","Join room","参加"); enabled: !root.active && !root.busy && !root.fixed && root.join-id != ""; clicked => { root.join(); } }
+    }
+    Value { text: root.status; }
+    if root.host && root.lobby != "" : HorizontalLayout { spacing: 8px;
+        Command { label: I18n.tr("邀请 Steam 好友","Invite Steam friends","フレンドを招待"); clicked => { root.invite(""); } }
+        friend := ComboBox { model: root.friends; enabled: root.friends.length > 0; horizontal-stretch: 1; }
+        Command { label: I18n.tr("邀请所选好友","Invite selected","選択して招待"); enabled: friend.current-value != "" && root.friends.length > 0; clicked => { root.invite(friend.current-value); } }
+    }
+    HorizontalLayout { spacing: 8px;
+        Value { text: root.lobby; }
+        Command { label: I18n.tr("复制 Lobby ID","Copy Lobby ID","ID をコピー"); enabled: root.lobby != ""; clicked => { root.copy-id(); } }
+        Command { label: I18n.tr("退出 / 取消","Leave / cancel","退出 / 取消"); enabled: root.active; clicked => { root.leave(); } }
+    }
+}

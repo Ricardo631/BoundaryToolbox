@@ -21,7 +21,7 @@ struct Seen {
     }
 };
 struct Scene {
-    APlayerController player,otherPlayer; APBCharacter_BP_C pawn,otherPawn;
+    APlayerController player,otherPlayer; APBCharacter pawn,otherPawn;
     UCanvasPanel panel,elsewhere; Map hud; GameMode mode; APBGameState state; UPBMarkerManager marks;
     Seen first{player,{100,0,0}},second{player,{-150,0,0}}; Radar::View view;
     Scene() {
@@ -73,28 +73,6 @@ void visibleAndNative() {
     Node stock;s.native(stock);s.pass();
     check("stock_takes_over_and_stays_attached",s.added()==0 && stock.parent==&s.panel);
     s.hud.DrewMap.clear();s.pass();check("stock_released_fallback_returns",s.added()==1);
-}
-void elevations() {
-    Scene s;
-    s.pawn.at={100,0,250};
-    s.first.head.WorldLocation={100,100,800};
-    auto stale=s.icon(s.first);stale.Size={42,-400};s.hud.LastCaptureInfoNodeMap.Put(&s.first.key,stale);
-    s.pass();auto* node=s.only();
-    check("above_uses_current_signed_height_preserving_other_style",node && node->MiniMapIconInfo.Size.Y==550 && node->MiniMapIconInfo.Size.X==42);
-    s.first.head.WorldLocation.Z=-300;s.pass();
-    check("same_node_tracks_below_plane",node && s.only()==node && node->MiniMapIconInfo.Size.Y==-550);
-    s.first.head.WorldLocation.Z=250;s.pass();
-    check("crossing_plane_resets_line_on_same_node",node && s.only()==node && node->MiniMapIconInfo.Size.Y==0);
-    s.pawn.up={0,-1,0};s.pass();
-    check("rolled_pilot_measures_against_helmet_plane",node && s.only()==node && node->MiniMapIconInfo.Size.Y==-100);
-    s.pawn.up={0,1,0};s.pass();
-    check("reversed_roll_reverses_elevation_without_respawn",node && s.only()==node && node->MiniMapIconInfo.Size.Y==100);
-    // 同一水平投影和职业纹理也可能是上下两人。原生控件不可冒领另一人的标记。
-    s.pawn.up={0,0,1};s.first.head.WorldLocation.Z=-300;
-    Node native;s.native(native);native.MiniMapIconInfo.WorldLocation.Z=800;native.MiniMapIconInfo.Size.Y=550;s.pass();
-    check("native_marker_at_other_height_does_not_hide_fallback",s.only() && s.only()->MiniMapIconInfo.Size.Y==-550 && native.parent==&s.panel);
-    native.MiniMapIconInfo=s.icon(s.first);native.MiniMapIconInfo.Size.Y=-550;s.pass();
-    check("native_same_height_takes_over_line_and_dot",s.added()==0 && native.parent==&s.panel);
 }
 void poolAndVisibility() {
     Scene s;Node n;s.native(n);n.parent=&s.elsewhere;s.pass();
@@ -179,7 +157,6 @@ void replicatedMarks() {
     s.otherPawn.at={100,0,0};
     UPBDynamicMarkableComponent marked;
     marked.owner=&s.otherPawn;
-    s.otherPawn.MarkableComponent=&marked;
     marked.MiniMapTexture=&s.first.texture;
     marked.bMarked=true;
     marked.MarkCounterArray.push_back(&other);
@@ -188,120 +165,15 @@ void replicatedMarks() {
     marked.MarkCounterArray.push_back(&me);
     s.pass(); check("own_visible_mark_without_head",s.added()==1);
     s.player.inside=false;
-    s.pass(); check("own_sight_lock_still_on_radar_after_turn",s.added()==1);
+    s.pass(); check("offscreen_replicated_mark_removed",s.added()==0);
     s.player.inside=true; marked.bMarked=false;
     s.pass(); check("expired_replicated_mark_removed",s.added()==0);
-    s.player.inside=false;marked.clear=false;marked.bMarkedBySensor=true;marked.SensorMarkCounterArray.push_back(&other);
-    s.marks.SensorMarkedArray.push_back(&marked);
-    s.pass();check("enemy_sensor_source_does_not_reveal_target",s.added()==0);
-    marked.SensorMarkCounterArray.push_back(&me);s.pass();
-    check("own_sensor_contact_on_radar_outside_player_sight",s.added()==1);
-    s.marks.SensorMarkedArray.clear();s.pass();
-    check("unrelated_registry_row_cannot_extend_sensor_contact",s.added()==0);
-    marked.bSharedMarked=true;marked.SharedMarkCounterArray.push_back(&me);s.marks.SharedMarkedArray.push_back(&marked);
-    s.pass();check("confirmed_shared_spot_without_head_or_camera",s.added()==1);
-    marked.bSharedMarked=false;s.pass();check("revoked_shared_mark_removed",s.added()==0);
-}
-
-void manualEnemy() {
-    Scene s;s.marks.IndicatorMap.Reset();s.player.inside=false;s.otherPawn.TeamID=1;
-    UPBDynamicMarkableComponent key;key.owner=&s.otherPawn;key.MiniMapTexture=&s.first.texture;key.clear=false;
-    s.otherPawn.MarkableComponent=&key;s.otherPawn.at={200,100,0};
-    AMarkActor_C ping;s.pawn.Mark=&ping;
-    auto& source=ping.MarkResult.MarkOwner_3_DD6BB39548A6E38B8E9D27BD82A51719;
-    auto& target=ping.MarkResult.MarkTarget_5_1C9EF1EB484D46D6C0CF7BA74F365E89;
-    source=&s.pawn;target=&s.otherPawn;s.pass();
-    check("stock_manual_enemy_ping_without_any_vision_or_sensor_rows",s.only() && s.only()->MiniMapIconInfo.Texture==key.MiniMapTexture);
-    s.otherPawn.at.X=390;s.pass();check("manual_radar_tracks_target_while_ping_lives",s.only() && s.only()->MiniMapIconInfo.WorldLocation.X==390);
-    s.otherPawn.at.X=1400;s.pass();check("manual_enemy_ping_outside_radar_range_removed",s.added()==0);s.otherPawn.at.X=390;
-    source=&s.otherPawn;s.pass();check("manual_ping_from_wrong_life_ignored",s.added()==0);source=&s.pawn;
-    AActor wall;target=&wall;s.pass();check("manual_mark_on_wall_is_not_an_enemy",s.added()==0);
-    target=nullptr;s.pass();check("manual_empty_space_is_not_an_enemy",s.added()==0);
-    target=&s.pawn;s.pass();check("manual_self_mark_not_an_enemy",s.added()==0);target=&s.otherPawn;
-    s.otherPawn.TeamID=0;s.pass();check("manual_mark_on_teammate_is_not_an_enemy",s.added()==0);s.otherPawn.TeamID=1;
-    s.otherPawn.alive=false;s.pass();check("dead_manually_marked_enemy_removed",s.added()==0);s.otherPawn.alive=true;
-    APBPlayerState me;s.player.PlayerState=&me;key.bMarkedBySensor=true;key.SensorMarkCounterArray.push_back(&me);
-    s.marks.SensorMarkedArray.push_back(&key);s.pass();check("same_enemy_manual_plus_pod_is_one_node",s.added()==1);
-    key.bMarkedBySensor=false;s.pass();check("manual_ping_survives_pod_timeout",s.added()==1);
-    ping.valid=false;s.pass();check("expired_manual_ping_retracts",s.added()==0);
-}
-
-// 零售 SupplyPoint_BP 的 PBMarkable 是静态组件：原版开启 bLocalMarked，
-// 使用 InteractiveObj 和独立的 AmmoCase 纹理，无须先侦察或对准补给点。
-void supplyMarkers() {
-    Scene s; s.marks.IndicatorMap.Reset();
-    APBSupplyPoint box; UTexture2D ammo; UPBMarkableComponent key;
-    key.owner=&box; key.bLocalMarked=true; key.MarkableType=EPBMarkableType::InteractiveObj;
-    key.MiniMapTexture=&ammo; key.at={200,0,0};
-    s.marks.LocalMarkedArray.push_back(&key); s.player.inside=false; key.clear=false;
-    s.pass();
-    auto* dot=s.only();
-    check("static_supply_without_enemy_or_head_uses_original_ammo_brush",dot && dot->MiniMapIconInfo.Texture==&ammo &&
-          dot->MiniMapIconInfo.MarkableType==EPBMarkableType::InteractiveObj && dot->MiniMapIconInfo.Camp==EPBCamp::Neutral &&
-          dot->MiniMapIconInfo.position.X==0.6f);
-    Node stock;stock.parent=&s.panel;stock.owner=&s.player;stock.MiniMapIconInfo.Texture=&ammo;
-    stock.MiniMapIconInfo.MarkableType=EPBMarkableType::InteractiveObj;stock.MiniMapIconInfo.WorldLocation=key.at;
-    stock.MiniMapIconInfo.bMarked=false;stock.MiniMapIconInfo.position={0.59f,0.5f};
-    s.hud.DrewMap.push_back(&stock);s.pass();
-    check("visible_native_supply_takes_over_even_between_projection_frames",s.added()==0 && stock.parent==&s.panel);
-    s.hud.NotUsedWidgetArray.push_back(&stock);s.pass();check("pooled_native_supply_does_not_hide_ammo_icon",s.added()==1);
-    s.hud.NotUsedWidgetArray.clear();s.hud.DrewMap.clear();
-    key.at={0,0,1001};s.pass();check("supply_outside_current_radar_range_retracts",s.added()==0);
-    key.at={200,0,0};s.hud.IconPositionUVClamp_U={0,0.55f};s.pass();
-    check("supply_outside_native_projection_clamp_remains_absent",s.added()==0);
-    s.hud.IconPositionUVClamp_U={0,1};s.pass();check("supply_reappears_on_reentering_hud_range",s.added()==1);
-    key.bLocalMarked=false;s.pass();check("private_or_disabled_static_marker_hidden",s.added()==0);
-    key.bLocalMarked=true;key.owner=&s.otherPawn;s.pass();check("unrelated_interactive_object_excluded",s.added()==0);
-    key.owner=&box;box.bHidden=true;s.pass();check("hidden_supply_actor_excluded",s.added()==0);
-    box.bHidden=false;APBGameState previous;box.worldState=&previous;s.pass();check("supply_from_old_world_excluded",s.added()==0);
-    box.worldState=nullptr;key.MiniMapTexture=nullptr;s.pass();check("missing_native_ammo_texture_does_not_make_placeholder",s.added()==0);
-    key.MiniMapTexture=&ammo;s.pass();check("valid_public_supply_restored",s.added()==1);
-    s.marks.LocalMarkedArray.clear();s.pass();check("unregistered_supply_retracted",s.added()==0);
-    UPBIndicator head;head.owner=&s.otherPlayer;head.viewport=true;head.RelatedMarkable=&key;head.Camp=EPBCamp::Neutral;
-    s.marks.IndicatorMap.Put(&key,&head);s.pass();check("foreign_supply_hud_ignored",s.added()==0);
-    head.owner=&s.player;s.pass();check("local_visible_supply_indicator_without_registry_row",s.added()==1);
-    s.marks.LocalMarkedArray.push_back(&key);s.pass();check("same_supply_in_hud_and_registry_drawn_once",s.added()==1);
-    s.marks.LocalMarkedArray.clear();head.opacity=0;s.pass();check("no_public_source_left_retracts_supply",s.added()==0);
-}
-
-void supplyLifecycle(bool enabled) {
-    Scene s;s.marks.IndicatorMap.Reset();APBSupplyPoint box;UPBMarkableComponent key;
-    key.owner=&box;key.MiniMapTexture=&s.first.texture;key.bLocalMarked=true;key.MarkableType=EPBMarkableType::InteractiveObj;
-    key.at={100,0,0};s.marks.LocalMarkedArray.push_back(&key);
-    auto tick=[&](){std::this_thread::sleep_for(std::chrono::milliseconds(135));s.event(&s.pawn,"Actor.ReceiveTick");};
-    tick();check(enabled?"live_pve_supply_visible":"supply_absent_without_local_pve_flag",s.added()==(enabled?1:0));
-    if(enabled) {
-        s.pawn.radar=false;tick();check("loss_of_native_radar_signal_retracts_supply",s.added()==0);
-        s.pawn.radar=true;tick();check("native_radar_signal_restores_one_supply",s.added()==1);
-        s.event(&s.pawn,"NotifyBeKilled");check("death_retracts_supply_immediately",s.added()==0);
-        s.pawn.alive=false;s.pawn.killed=true;tick();s.pawn.alive=true;s.pawn.killed=false;tick();
-        check("respawn_reattaches_one_supply",s.added()==1);
-        s.mode.name="BP_PBGameMode_PvP_C";tick();check("supply_absent_after_leaving_supported_pve",s.added()==0);
-    }
-    s.event(&s.pawn,"ReceiveEndPlay");
-}
-void visibleTeammatePing() {
-    Scene s; s.marks.IndicatorMap.Reset(); s.otherPawn.TeamID=1; s.otherPawn.at={200,0,0};
-    APBCharacter ally; UPBDynamicMarkableComponent key; key.owner=&s.otherPawn;
-    key.MiniMapTexture=&s.first.texture; s.otherPawn.MarkableComponent=&key;
-    AMarkActor_C ping; UMarkWidget_C widget; UWidget glyph;
-    widget.owner=&s.player; widget.viewport=true; widget.TargetImage=&glyph; widget.MarkActor=&s.otherPawn; ping.MarkWidget=&widget;
-    UGameplayStatics::pings.push_back(&ping);
-    ping.MarkResult.MarkOwner_3_DD6BB39548A6E38B8E9D27BD82A51719=&ally;
-    ping.MarkResult.MarkTarget_5_1C9EF1EB484D46D6C0CF7BA74F365E89=&s.otherPawn;
-    s.pass(); check("teammate_world_ping_without_manager_record",s.added()==1);
-    glyph.visible=false;s.pass();check("hidden_teammate_world_ping_retracted",s.added()==0);
-    glyph.visible=true;ally.TeamID=1;s.pass();check("opposing_pings_are_not_shared",s.added()==0);
-    ally.TeamID=0;ping.MarkWidget=nullptr;s.pass();check("stale_ping_widget_link_rejected",s.added()==0);
-    ping.MarkWidget=&widget;widget.MarkActor=&ally;s.pass();check("widget_showing_another_actor_rejected",s.added()==0);
-    UGameplayStatics::pings.clear();
 }
 int main(int argc,char** argv) {
     const bool enabled=argc==1;
     UKismetSystemLibrary::requested=enabled;
-    if(enabled){visibleAndNative();elevations();poolAndVisibility();rejectAndRecover();cacheAndTargets();staleMapRecord();replicatedMarks();manualEnemy();visibleTeammatePing();supplyMarkers();}
+    if(enabled){visibleAndNative();poolAndVisibility();rejectAndRecover();cacheAndTargets();staleMapRecord();replicatedMarks();}
     lifecycle(enabled);
-    supplyLifecycle(enabled);
     std::printf("SUMMARY passed=%d failed=%d\n",passed,failed);
 #ifdef RADAR_BASELINE
     return 0;

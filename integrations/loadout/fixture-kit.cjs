@@ -36,7 +36,7 @@ function managed(root, source, disabled = []) {
     return result;
 }
 
-function extractRelease(root, archive = path.join(__dirname, '../../.workflow/qa/rebound-084/Release.zip')) {
+function extractRelease(root, archive = process.env.BRT_TEST_RELEASE_ZIP || path.join(__dirname, '../../fixtures/external/rebound-0.8.4.zip')) {
     const zip = path.resolve(archive);
     assert.equal(createHash('sha256').update(fs.readFileSync(zip)).digest('hex'),
         'fff143b06c2782d559a19c86d32979c09fdeaa29afcccc99a16637c70fc16094');

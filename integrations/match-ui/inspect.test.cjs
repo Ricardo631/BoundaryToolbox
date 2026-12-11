@@ -132,7 +132,7 @@ test("menu action references use only the keyboard row of the referenced origina
 });
 
 const originalMenu = process.env.BOUNDARY_MATCH_MENU ||
-  "C:/BrtWork/SDK/_ui_stage/ui_export_2026-10-19/raw/ProjectBoundary/Content/UI/Menu_V2/Widgets/InGameOption";
+  "fixtures/external/Menu_V2/Widgets/InGameOption";
 test("original exported match menu: click settings, choose character, deploy; physical key stays unknown without a table",
   { skip: !process.env.BOUNDARY_MATCH_MENU && !fs.existsSync(originalMenu) ? "original menu export not installed" : false }, t => {
     const { menu } = main(["--config", scratch(t), "--menu", originalMenu]);

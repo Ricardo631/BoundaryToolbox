@@ -16,7 +16,7 @@ async function verify(source, scratch, receiptPath) {
         fs.cpSync(fs.realpathSync(path.join(source, 'node_modules')), path.join(f.dir, 'node_modules'), { recursive:true });
         const { appDir } = managed(f.root, f.dir);
         await f.start(appDir);
-        const account = '76561198030700723';
+        const account = '76561198000007101';
         let rpc = await f.login(account);
         const { role, primary, secondary } = sample;
         await rpc.equip(role, 1, primary);

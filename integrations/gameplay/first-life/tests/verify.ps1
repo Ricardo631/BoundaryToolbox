@@ -1,6 +1,6 @@
 param(
-    [string]$BaselinePointer = 'C:/BrtWork/QA/artifacts/brt-owner-selected/compile/current-run.txt',
-    [string]$CandidatePointer = 'C:/BrtWork/QA/artifacts/brt-first-life-verified/current-run.txt',
+    [string]$BaselinePointer = 'fixtures/external/brt-owner-selected/compile/current-run.txt',
+    [string]$CandidatePointer = 'fixtures/external/.scratch/brt-first-life-verified/current-run.txt',
     [string]$OutDir = (Join-Path ([IO.Path]::GetTempPath()) ('brt-first-life-' + [guid]::NewGuid().ToString('N')))
 )
 $ErrorActionPreference = 'Stop'

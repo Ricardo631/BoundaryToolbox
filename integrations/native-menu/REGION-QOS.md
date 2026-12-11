@@ -80,7 +80,6 @@ cargo test --release --locked --bin BRT local_pve_lease::tests -- --test-threads
 
 ### 东亚与南亚玩家的可选行
 
-Halley 的 `.scratch/brt-region-contract-20261122/CONSUMPTION.md` 将本机设置 CN 对应到零售国家表的 Eastern Asia。原版在广播可选数组前，对 Eastern Asia 与 Southern Asia 用户只保留名称含 `asia` 的行。19.20.22 现场虽收到一行 `us-east1`，按此条件广播时为零行。
 
 | 已验证服务来源 | 修订后的目录 | CN 过滤结果 |
 | --- | --- | --- |

@@ -12,7 +12,7 @@ const projectedSha = '76f0a64ddc6ce588b0df2b01778810d0b13050124599d94285dd5ec50a
 const releaseIndex = '14ae33e2731895279f39fdfaf6295cd59bc2e2a8deea780e166dd5665d01ad89';
 const releaseStore = '69864e5d193f06fcc1054220f4d1a0bc1170bf040d9ed2026fe34b562148cde1';
 const releaseProto = '130c0bff91571ee4e563474a96e590d04ca9fdd22c2c99087cdfb4101ab6ef4c';
-const releaseCode = 'c55dd8e4995215590fb6557d98e5e7637c282f4daa2abaf6de5031ad4dce67b0';
+const releaseCode = '6992f1f19ac65d3a58ce4f81e4eea6ac4eed80fb2f0415edaf8f951a32d65c00';
 const mainIndex = 'de98c06ce2ba56d4c35312d634883cce99df7b659ccca4bbef49b4f748c60f9a';
 const mainProto = 'e58089a7143c528b09213d6567e2ea7848733954f80b2481b79b66e85fc952d7';
 const archiveProtos = [
@@ -185,6 +185,8 @@ function releaseSources(kit) {
   return files;
 }
 
+function removeLegacyIdentity(text){return text.replace(/const TEMP_USER_ID = "76561[0-9]{12}";/,'const TEMP_USER_ID = "brt-unidentified";').replace(/const LEGACY_GATE_TOKEN = "eyJ[^"]+";/,'const LEGACY_GATE_TOKEN = require("node:crypto").randomBytes(32).toString("hex");')}
+
 function bridgeRelease(files, kit) {
   const changes = hunks(readFile(kit, 'release-084.patch'), [indexFile, storeFile, ...archiveProtos]);
   for (const name of new Set(changes.map(h => h.file))) {
@@ -192,27 +194,22 @@ function bridgeRelease(files, kit) {
   }
   const protos = new Map([...files].filter(([name]) => name.startsWith('game/proto/'))
     .map(([name, bytes]) => [name.slice('game/proto/'.length), bytes]));
-  if (sha(files.get(indexFile)) !== indexSha || sha(files.get(storeFile)) !== storeSha ||
+  if (sha(Buffer.from(removeLegacyIdentity(files.get(indexFile).toString()))) !== "c0aaab458a7da49fbc11bb8e8b56c3e8fa1b4a4330b0dc19c211843fe0f63ac3" || sha(files.get(storeFile)) !== storeSha ||
       digest(protos) !== support[1][1]) throw new Error('V0.8.4 bridge did not reproduce the verified archive service');
 }
 
-// 三个已核验来源在此处均为同一份单人队伍模板。按完整上下文修改托管副本。
-function bindSoloParty(entry) {
+// 不接管档案和原单人票据；组队与普通 RPC 共用同一封包。
+function bindParty(entry) {
   const listener = 'const server = net.createServer((socket) => {';
-  const bind = '        socket.playerId = gateSessions.get(RPCPath);';
-  const create = '      else if(RPCPath === "/party.party/Create"){';
-  entry = single(entry, 'let PartyPresence = "InMatching";', 'const initialPartyPresence = "InMatching";');
-  entry = single(entry, listener, listener + '\n  let PartyPresence;');
-  entry = single(entry, bind, bind + '\n        PartyPresence = initialPartyPresence;');
-  entry = single(entry, create, [
-    '      else if (!socket.playerId && ["/party.party/Create", "/party.party/SetPresence", "/party.party/QueryPresence"].includes(RPCPath)) {',
-    '        socket.write(WrapMessageAndSerialize(MessageId, RPCPath, Buffer.alloc(0)));',
-    '      }',
-    create,
-  ].join('\n'));
-  entry = single(entry, 'PartyMembers: [TEMP_USER_ID]', 'PartyMembers: [socket.playerId]');
-  return single(entry, 'UserId: TEMP_USER_ID,\n          Status: PartyPresence',
-    'UserId: socket.playerId,\n          Status: PartyPresence');
+  entry = single(entry, listener, "const partyRuntime = require('./party-runtime.cjs').runtime(protobuf,WrapMessageAndSerialize,WrapJSONMessageAndSerialize,process.env,{spawn:typeof registerLocalSpawn==='function'?registerLocalSpawn:null,readRoom:typeof readRoom==='function'?readRoom:null});\n" + listener +
+    "\n  socket.once('close', () => partyRuntime.unbind(socket));");
+  const binding=entry.includes('        communityLoadout.bind(socket);')?'        communityLoadout.bind(socket);':'        socket.playerId = gateSessions.get(RPCPath);';
+  entry = single(entry,binding,binding+'\n        partyRuntime.bind(socket);');
+  entry = single(entry, 'function WrapMessageAndSerialize(MessageId, RPCPath, ResponseBytes){',
+    'function WrapMessageAndSerialize(MessageId, RPCPath, ResponseBytes, errorCode = 0){');
+  entry = single(entry, 'ErrorCode: 0, Message: ResponseBytes','ErrorCode: errorCode, Message: ResponseBytes');
+  const first = '      else if(RPCPath === "/party.party/Create"){';
+  return single(entry, first, '      else if (partyRuntime.route(socket,MessageId,RPCPath,MessageBytes,state => roomSession.presence(socket.playerId,state))) {}\n' + first);
 }
 
 function prepare(sourcePath, homePath, kit) {
@@ -272,6 +269,12 @@ function prepare(sourcePath, homePath, kit) {
   // main 只提供静态 RPC 回执，没有写盘层；其档案实现来自随包核对过的 V0.8.4 源码。
   if (main) for (const [name, bytes] of releaseSources(kit)) files.set(name, bytes);
   if (main || release) bridgeRelease(files, kit);
+  files.set(indexFile, Buffer.from(removeLegacyIdentity(files.get(indexFile).toString())));
+  const careerDir = path.join(fs.realpathSync.native(source), 'data', 'career');
+  const resolvesToSelf = dir => path.relative(dir,loadoutLocation(dir)) === '';
+  if (!resolvesToSelf(careerDir) || contains(loadoutDir,careerDir) || contains(careerDir,loadoutDir) ||
+      contains(root,careerDir) || contains(careerDir,root)) throw new Error('Unsafe career storage location');
+  const careerPatch = hunks(readFile(kit,'career.patch'),[indexFile,'game/proto/Response/GetDataStatisticsInfoResponse.proto','game/proto/Response/eventtracking.proto']);
   const apps = path.join(root, 'apps');
   fs.mkdirSync(apps, { recursive: true });
   directory(apps);
@@ -284,21 +287,10 @@ function prepare(sourcePath, homePath, kit) {
     if (result.state !== 'installed' || result.sha256 !== projectedSha) throw new Error('Unexpected loadout deployment result');
     files.set(storeFile, readFile(stage, storeFile));
     fs.unlinkSync(path.join(stage, storeFile + '.boundary-toolbox-v1.orig'));
-    for (const group of groups) {
+    for (const group of [...groups,careerPatch]) {
       for (const file of new Set(group.map(h => h.file))) files.set(file, patch(files.get(file), group.filter(h => h.file === file)));
     }
-    let entry = bindSoloParty(files.get(indexFile).toString('utf8'));
-    const createSocket = 'const server = net.createServer((socket) => {';
-    entry = single(entry, createSocket, createSocket + "\n  const squad = require('./party-lobby.cjs').attach(socket, protobuf);");
-    const bindGate = '        socket.playerId = gateSessions.get(RPCPath);';
-    entry = single(entry, bindGate, '        squad?.reset();\n' + bindGate);
-    const partyRoute = '      else if(RPCPath === "/party.party/Create"){';
-    entry = single(entry, partyRoute, [
-      '      else if (squad && squad.handles(RPCPath)) {',
-      '        await squad.dispatch(RPCPath, MessageBytes, PLAYLISTS_JSON,',
-      '          bytes => socket.write(WrapMessageAndSerialize(MessageId, RPCPath, bytes)),',
-      '          (name, body) => socket.write(body === null ? WrapMessageAndSerialize(-1, name, Buffer.alloc(0)) : WrapJSONMessageAndSerialize(-1, name, body)));',
-      '      }', partyRoute].join('\n'));
+    let entry = bindParty(files.get(indexFile).toString('utf8'));
     for (const [before, after] of [
       ['app.listen(process.env.PORT || 8000, () => {', 'app.listen(Number(process.env.PORT || 8000), MatchmakingHost, () => {'],
       ['server.listen(RPCPort, () => {', 'server.listen(RPCPort, MatchmakingHost, () => {'],
@@ -309,8 +301,8 @@ function prepare(sourcePath, homePath, kit) {
     files.set(storeFile, Buffer.from(single(files.get(storeFile).toString('utf8'),
       'const DATA_DIR = path.join(__dirname, "..", "data", "loadouts");',
       'const DATA_DIR = require("../profile-location.json").loadoutDir;')));
-    files.set('profile-location.json', Buffer.from(JSON.stringify({ source, sourceKind, loadoutDir })));
-    for (const name of ['native-menu.cjs', 'session-progress.cjs', 'ready-room.cjs', 'party-lobby.cjs', 'room-spawn.cjs', 'spawn-parts.cjs', 'receiver-main.json', 'role-paint-scope.cjs', 'role-paint-scopes.json', 'legacy-client.cjs']) {
+    files.set('profile-location.json', Buffer.from(JSON.stringify({ source, sourceKind, loadoutDir, careerDir })));
+    for (const name of ['party.cjs','party.proto','party-runtime.cjs','party-link.cjs','career.cjs', 'native-menu.cjs', 'session-progress.cjs', 'ready-room.cjs', 'room-spawn.cjs', 'spawn-parts.cjs', 'receiver-main.json', 'role-paint-scope.cjs', 'role-paint-scopes.json', 'legacy-client.cjs']) {
       files.set(name, readFile(kit, name));
     }
     files.set('LICENSE.txt', readFile(kit, 'release-084-LICENSE.txt'));
@@ -322,7 +314,7 @@ function prepare(sourcePath, homePath, kit) {
       publishApplication(stage, appDir);
     }
     if (digest(readTree(appDir)) !== expected) throw new Error('Managed application differs from verified sources: ' + appDir);
-    return { kind: 'managed', appDir, loadoutDir,
+    return { kind: 'managed', appDir, loadoutDir, careerDir,
       sourceEntrySha256: sha(sourceEntry), sourceStoreSha256: sourceStore && sha(sourceStore) };
   } finally {
     if (fs.existsSync(stage) && path.dirname(directory(stage)) === fs.realpathSync(apps)) {

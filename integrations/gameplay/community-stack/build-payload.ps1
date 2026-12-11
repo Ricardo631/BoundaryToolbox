@@ -10,7 +10,6 @@ param(
     [switch]$IncludeNativeArchive,
     [switch]$IncludeFirstLoadout,
     [switch]$IncludePveLayers,
-    [switch]$IncludeDevRig,
     [ValidatePattern('^[a-zA-Z0-9_-]{1,32}$')][string]$BuildLabel = 'live34'
 )
 $ErrorActionPreference = 'Stop'
@@ -105,17 +104,20 @@ if ($IncludePreorderReady) { $ownerModules += 'community-preorder-ready' }
 if ($IncludeOwnerGameplay) { $ownerModules += @('community-owner-menu', 'community-owner-birth') }
 if ($IncludeNativeArchive) { $ownerModules += @('community-native-archive', 'community-archive-readback') }
 if ($Version -eq 'main') { $ownerModules += 'community-local-login' }
-if ($IncludePveLayers) { $ownerModules += @('community-pve-layers','community-world-driver','community-airlock','community-grapple-delivery','community-disconnected-player','community-redeploy') }
+if ($IncludePveLayers) { $ownerModules += @('community-pve-layers','community-world-driver','community-airlock','community-grapple-delivery','community-disconnected-player') }
 if ($IncludeFirstLoadout) { $ownerModules += 'community-first-loadout' }
 if ($Version -eq 'main') { $ownerModules += 'community-steam-names' }
-# 开发探针只用于本机联调，带探针的构建不得安装给玩家。
-if ($IncludePveLayers) { $ownerModules += 'community-balanced-bots' }
-if ($IncludePveLayers -and $Version -eq 'main') { $ownerModules += 'community-room-count' }
-if ($IncludePveLayers -and $Version -eq 'main') { $ownerModules += 'community-bot-actions' }
-if ($IncludeDevRig) { $ownerModules += 'dev-rig' }
+if ($IncludeNativeArchive) { $ownerModules += 'community-career-settlement' }
+if ($IncludePveLayers -and $IncludeFirstLoadout) { $ownerModules += 'community-party-spawn' }
 foreach ($ownerModule in $ownerModules) {
     $moduleDirectory = Join-Path $kits $ownerModule
     $modulePatch = Join-Path $moduleDirectory 'main.patch'
+    if ($ownerModule -eq 'community-party-spawn') {
+        # 旧模块复制的头文件可能保留 CRLF；统一隔离副本再做严格补丁检查。
+        foreach ($file in Get-ChildItem (Join-Path $top 'BrtInventory') -Filter '*.hpp' -File) {
+            [IO.File]::WriteAllText($file.FullName,[IO.File]::ReadAllText($file.FullName).Replace("`r`n","`n"))
+        }
+    }
     & git -C $source -c core.autocrlf=false apply --check $modulePatch
     if ($LASTEXITCODE) { throw "Patch does not apply: $ownerModule/main.patch" }
     & git -C $source -c core.autocrlf=false apply --whitespace=nowarn $modulePatch
@@ -125,6 +127,15 @@ foreach ($ownerModule in $ownerModules) {
         Copy-Item -LiteralPath $header.FullName -Destination (Join-Path $top ('BrtInventory/' + $header.Name))
         $manifest.headers += [ordered]@{ path = "$ownerModule/" + $header.Name; sha256 = (Get-FileHash -LiteralPath $header.FullName).Hash.ToLowerInvariant() }
     }
+}
+# Strip the upstream hard-coded account from the isolated copy. The launcher
+# recognizes this sentinel only on verified local game connections.
+if ($Version -eq 'main') {
+    $loadout = Join-Path $top 'Loadout/LoadoutFix.cpp'
+    $body = [IO.File]::ReadAllText($loadout)
+    $pattern = '(?m)^(\s*return )"76561[0-9]{12}";'
+    if ([regex]::Matches($body,$pattern).Count -ne 1) { throw 'Unexpected upstream loadout identity context' }
+    [IO.File]::WriteAllText($loadout,[regex]::Replace($body,$pattern,'$1"brt-local-owner";'))
 }
 # 在已有服务器及客户端日志中记录真实加载的补丁集合。
 $entry = Join-Path $top $(if ($Version -eq 'v084') { 'dllmain.cpp' } else { 'Core/Entry.cpp' })
@@ -136,7 +147,7 @@ if ($IncludeOwnerGameplay) { $marker += ' owner-gameplay=1' }
 if ($IncludeFirstLoadout) { $marker += ' first-loadout=1' }
 if ($IncludePveLayers) { $marker += ' pve-layers=1' }
 if ($IncludeNativeArchive) { $marker += ' archive=1' }
-if ($IncludeDevRig) { $marker += ' dev-rig=1' }
+
 $serverPoint = 'ServerLog("[SERVER] Hooks installed.");'
 $clientPoint = 'InitClientHook();'
 if ($code.Split($serverPoint).Count -ne 2 -or $code.Split($clientPoint).Count -ne 2) { throw 'Unexpected initialization source.' }
@@ -162,6 +173,11 @@ foreach ($setting in @(
 [void]$group.AppendChild($compile)
 $targets = @($xml.Project.Import | Where-Object { $_.Project -like '*Microsoft.Cpp.targets' })[0]
 [void]$xml.DocumentElement.InsertBefore($group, $targets)
+$link = $xml.CreateElement('Link', $ns)
+$alt = $xml.CreateElement('AdditionalOptions', $ns)
+$alt.InnerText = '/PDBALTPATH:%_PDB% %(AdditionalOptions)'
+[void]$link.AppendChild($alt)
+[void]$group.AppendChild($link)
 $xml.Save($project)
 $inputs = @($xml.Project.ItemGroup.ClCompile | Where-Object { $_.Include } | ForEach-Object { $_.Include })
 foreach ($file in $inputs) { if (!(Test-Path -LiteralPath (Join-Path $top $file))) { throw "Missing translation unit: $file" } }

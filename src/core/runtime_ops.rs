@@ -392,7 +392,14 @@ impl InstallerCore {
         let (mut cmd, notice) = match local_profile::prepare(&self.installer_home, files)? {
             local_profile::ProfilePlan::Managed(profile) => {
                 self.log(format!("本机档案服务使用 {}", profile.loadout_dir.display()));
-                (profile.command(&self.installer_home)?, None)
+                let mut cmd = profile.command(&self.installer_home)?;
+                if let Some(id) = super::local_profile::legacy_client::active_owner() {
+                    cmd.env("BRT_PARTY_OWNER", &id);
+                    if let Some(name) = super::steam::active_persona_name(&id) {
+                        cmd.env("BRT_PARTY_PERSONA", name);
+                    }
+                }
+                (cmd, None)
             }
             local_profile::ProfilePlan::Unsupported { reason } => {
                 let mut cmd = hidden_command(&files.node_exe);

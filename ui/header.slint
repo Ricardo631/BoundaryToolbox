@@ -40,8 +40,8 @@ export component OnlineTabs inherits HorizontalLayout {
     in property <bool> busy;
     callback switch-page(int);
     height: 36px; spacing: 1px;
-    Tab { width: 94px; label: I18n.tr("房间", "Rooms", "ルーム"); selected: !root.network; enabled: !root.busy; activated => { root.switch-page(2); } }
-    Tab { width: 94px; label: I18n.tr("网络", "Network", "ネットワーク"); selected: root.network; enabled: !root.busy; activated => { root.switch-page(3); } }
+    Tab { width: 94px; label: I18n.tr("本地 / LAN", "Local / LAN", "ローカル"); selected: !root.network; enabled: !root.busy; activated => { root.switch-page(2); } }
+    Tab { width: 94px; label: "Steam"; selected: root.network; enabled: !root.busy; activated => { root.switch-page(3); } }
     Rectangle { horizontal-stretch: 1; }
     @children
 }

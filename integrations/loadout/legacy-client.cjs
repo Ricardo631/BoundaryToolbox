@@ -3,7 +3,7 @@ const {execFile} = require('node:child_process');
 const {promisify} = require('node:util');
 const run = promisify(execFile);
 // 社区 LoadoutFix::GetPlayerId 发送的示例值，不能当作玩家的身份。
-const fixedRequestId = '76561198950613585';
+const fixedRequestId = 'brt-local-owner';
 const loop = ip => ip === '127.0.0.1' || ip === '::ffff:127.0.0.1';
 const port = p => Number.isInteger(p) && p > 0 && p <= 65535;
 const pair = s => !s?.destroyed && loop(s?.localAddress) && loop(s.remoteAddress) &&

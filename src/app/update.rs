@@ -1,5 +1,6 @@
-//! GitHub Release 更新检查和下载。
+//! Check the BRT release channel, verify the player package and apply it transactionally.
 
+use std::collections::HashSet;
 use std::fs::{self, File};
 use std::io::{Read, Write};
 #[cfg(windows)]
@@ -11,28 +12,23 @@ use std::time::Duration;
 use anyhow::{Context, Result, bail};
 use regex::Regex;
 use serde::Deserialize;
+use sha2::{Digest, Sha256};
+use uuid::Uuid;
 
 use crate::core::{
     APP_VERSION, CREATE_NO_WINDOW, InstallProgress, ProgressReporter, build_blocking_http_client,
-    fetch_project_rebound_mirror_info,
 };
 
-const RELEASES_API: &str =
-    "https://api.github.com/repos/LinchenFur/rust-boundary-tool-box/releases";
+const RELEASES_API: &str = "https://api.github.com/repos/teacateet/BoundaryToolbox/releases";
 
 /// GitHub 最新 release 的检查结果。
 #[derive(Debug, Clone)]
 pub(crate) struct UpdateCheckResult {
     pub(crate) latest_tag: String,
     pub(crate) release_url: String,
-    pub(crate) asset_url: Option<String>,
+    asset: Option<GitHubAsset>,
     pub(crate) published_at: String,
     pub(crate) is_newer: bool,
-    pub(crate) project_rebound_tag: Option<String>,
-    pub(crate) project_rebound_local_tag: Option<String>,
-    pub(crate) pr_is_newer: bool,
-    pub(crate) project_rebound_published_at: Option<String>,
-    pub(crate) project_rebound_url: Option<String>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -46,16 +42,22 @@ struct GitHubRelease {
     assets: Vec<GitHubAsset>,
 }
 
-#[derive(Debug, Deserialize)]
+#[derive(Debug, Clone, Deserialize)]
 struct GitHubAsset {
     name: String,
     browser_download_url: String,
+    size: u64,
+    digest: Option<String>,
 }
 
 /// 请求 GitHub 最新发布的 Release，并和当前版本比较。
-pub(crate) fn check_latest_release(
-    target_win64: Option<&Path>,
+pub(crate) fn check_latest_release(network_proxy_url: &str) -> Result<UpdateCheckResult> {
+    check_release_for_version(network_proxy_url, APP_VERSION)
+}
+
+fn check_release_for_version(
     network_proxy_url: &str,
+    current_version: &str,
 ) -> Result<UpdateCheckResult> {
     let client = build_blocking_http_client(network_proxy_url)?
         .timeout(Duration::from_secs(12))
@@ -75,89 +77,89 @@ pub(crate) fn check_latest_release(
         .context("解析 GitHub Release 列表失败")?;
     let release = select_latest_visible_release(releases).context("GitHub 没有可用 Release")?;
     let latest_version = normalize_version(&release.tag_name);
-    let asset_url = release
-        .assets
-        .iter()
-        .find(|asset| asset.name.eq_ignore_ascii_case("boundary_toolbox.exe"))
-        .or_else(|| {
-            release
-                .assets
-                .iter()
-                .find(|asset| asset.name.ends_with(".exe"))
-        })
-        .map(|asset| asset.browser_download_url.clone());
-
-    let (pr_tag, pr_published, pr_url) = fetch_project_rebound_mirror_info(network_proxy_url)
-        .map(|info| (Some(info.tag), info.modified_at, Some(info.download_url)))
-        .or_else(|mirror_error| {
-            log::warn!("Failed to fetch ProjectRebound mirror info: {mirror_error}");
-            fetch_project_rebound_github_tag(&client).map(|(tag, date, url)| (Some(tag), date, url))
-        })
-        .unwrap_or_else(|e| {
-            log::warn!("Failed to fetch ProjectRebound release info: {e}");
-            (None, None, None)
-        });
-
-    let pr_local = target_win64
-        .and_then(|dir| std::fs::read_to_string(dir.join("project_rebound_version.txt")).ok())
-        .map(|s| s.trim().to_string());
-
-    let pr_is_newer = pr_tag.as_ref().is_some_and(|latest| {
-        pr_local.as_ref().is_none_or(|local| {
-            is_version_newer(&normalize_version(latest), &normalize_version(local))
-        })
-    });
-
+    let is_newer = is_version_newer(&latest_version, current_version);
+    let asset = if is_newer {
+        Some(verified_asset(&release)?.clone())
+    } else {
+        None
+    };
     Ok(UpdateCheckResult {
         latest_tag: release.tag_name.clone(),
         release_url: release.html_url,
-        asset_url,
+        asset,
         published_at: release.published_at.unwrap_or_else(|| "-".to_string()),
-        is_newer: is_version_newer(&latest_version, APP_VERSION),
-        project_rebound_tag: pr_tag,
-        project_rebound_local_tag: pr_local,
-        pr_is_newer,
-        project_rebound_published_at: pr_published,
-        project_rebound_url: pr_url,
+        is_newer,
     })
 }
 
-/// 查询 ProjectRebound 最新稳定 Release 的 tag、发布时间和页面地址。
-fn fetch_project_rebound_github_tag(
-    client: &reqwest::blocking::Client,
-) -> Result<(String, Option<String>, Option<String>)> {
-    let text = client
-        .get("https://api.github.com/repos/STanJK/ProjectRebound/releases/latest")
-        .header("User-Agent", format!("boundary-toolbox/{}", APP_VERSION))
-        .header("Accept", "application/vnd.github+json")
-        .send()
-        .context("请求 ProjectRebound 最新 Release 失败")?
-        .error_for_status()
-        .context("ProjectRebound Release API 返回错误")?
-        .text()
-        .context("读取 ProjectRebound Release 响应失败")?;
-    let release: GitHubRelease =
-        serde_json::from_str(&text).context("解析 ProjectRebound Release 信息失败")?;
-    Ok((
-        release.tag_name,
-        release.published_at,
-        Some(release.html_url),
-    ))
+const MAX_PACKAGE: u64 = 512 * 1024 * 1024;
+
+fn verified_asset(release: &GitHubRelease) -> Result<&GitHubAsset> {
+    let tag = &release.tag_name;
+    let version = tag.strip_prefix('v').context("Invalid release tag")?;
+    anyhow::ensure!(
+        version.split('.').count() == 3
+            && version
+                .split('.')
+                .all(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit())),
+        "Invalid BRT release version: {tag}"
+    );
+    let name = format!("BRT-{version}-preview-win64.zip");
+    let mut matches = release.assets.iter().filter(|a| a.name == name);
+    let asset = matches
+        .next()
+        .with_context(|| format!("Release {tag} is missing {name}"))?;
+    anyhow::ensure!(matches.next().is_none(), "Ambiguous release package");
+    anyhow::ensure!(
+        asset.browser_download_url
+            == format!(
+                "https://github.com/teacateet/BoundaryToolbox/releases/download/{tag}/{name}"
+            ),
+        "Unexpected release asset URL"
+    );
+    anyhow::ensure!(
+        (1..=MAX_PACKAGE).contains(&asset.size),
+        "Invalid release package size"
+    );
+    expected_hash(asset)?;
+    Ok(asset)
 }
 
-/// 下载最新 release 资产到运行目录；运行目录不可写时落到 installer_tool/downloads。
+fn expected_hash(asset: &GitHubAsset) -> Result<&str> {
+    asset
+        .digest
+        .as_deref()
+        .and_then(|d| d.strip_prefix("sha256:"))
+        .filter(|s| s.len() == 64 && s.bytes().all(|b| b.is_ascii_hexdigit()))
+        .context("Release package has no valid published SHA-256; update refused")
+}
+
+fn verify_size_and_hash(asset: &GitHubAsset, size: u64, digest: &str) -> Result<()> {
+    anyhow::ensure!(
+        size == asset.size,
+        "Incomplete package: expected {} bytes, received {size}",
+        asset.size
+    );
+    anyhow::ensure!(
+        expected_hash(asset)?.eq_ignore_ascii_case(digest),
+        "Release package SHA-256 mismatch"
+    );
+    Ok(())
+}
+
+/// Download only into a fresh staging directory on the installation volume.
 pub(crate) fn download_release_asset(
     result: &UpdateCheckResult,
-    runtime_dir: &Path,
-    fallback_dir: &Path,
+    stage: &Path,
     proxy_prefix: &str,
     network_proxy_url: &str,
     progress: ProgressReporter,
 ) -> Result<PathBuf> {
-    let Some(asset_url) = result.asset_url.as_deref() else {
-        bail!("该 Release 未提供 boundary_toolbox.exe 资产");
-    };
-    let file_name = release_asset_file_name(&result.latest_tag);
+    let asset = result
+        .asset
+        .as_ref()
+        .context("No verified player package")?;
+    let asset_url = asset.browser_download_url.as_str();
     report_update_progress(
         &progress,
         0.02,
@@ -184,66 +186,31 @@ pub(crate) fn download_release_asset(
             selection.tested_count
         ),
     );
-    match download_asset_to_dir(
-        &download_url,
-        runtime_dir,
-        &file_name,
-        network_proxy_url,
-        &progress,
-    ) {
-        Ok(path) => Ok(path),
-        Err(primary_error) => {
-            report_update_progress(
-                &progress,
-                0.06,
-                "下载更新",
-                format!("运行目录不可写，改存到下载缓存：{}", fallback_dir.display()),
-            );
-            download_asset_to_dir(
-                &download_url,
-                fallback_dir,
-                &file_name,
-                network_proxy_url,
-                &progress,
-            )
-            .with_context(|| format!("下载到运行目录失败：{primary_error}"))
-        }
-    }
+    download_asset_to_dir(&download_url, stage, asset, network_proxy_url, &progress)
 }
 
 /// 生成并启动外部更新助手，等待当前进程退出后替换当前 exe 并重启。
-pub(crate) fn schedule_self_replace_and_restart(
-    downloaded_path: &Path,
-    script_dir: &Path,
-    progress: ProgressReporter,
-) -> Result<()> {
-    report_update_progress(&progress, 0.985, "准备替换更新", "正在生成自动替换脚本。");
-    validate_downloaded_exe(downloaded_path)?;
-
+pub(crate) fn schedule_self_replace_and_restart(stage: &Path) -> Result<()> {
     let current_exe = std::env::current_exe().context("获取当前程序路径失败")?;
     let current_dir = current_exe
         .parent()
         .map(Path::to_path_buf)
         .context("当前程序路径没有父目录")?;
-    let exe_name = current_exe
-        .file_name()
-        .and_then(|name| name.to_str())
-        .unwrap_or("boundary_toolbox.exe");
-    fs::create_dir_all(script_dir)
-        .with_context(|| format!("创建更新脚本目录失败：{}", script_dir.display()))?;
-    let backup_path = current_exe.with_file_name(format!("{exe_name}.old"));
-    let log_path = script_dir.join("self_update.log");
-    let script_path = script_dir.join(format!("apply_update_{}.ps1", std::process::id()));
+    anyhow::ensure!(
+        current_exe
+            .file_name()
+            .is_some_and(|n| n.eq_ignore_ascii_case("BRT.exe")),
+        "Run the player package as BRT.exe before updating"
+    );
+    let log_path = stage.join("self_update.log");
+    let script_path = stage.join("apply_update.ps1");
     let script = build_self_update_script(
         std::process::id(),
-        downloaded_path,
-        &current_exe,
-        &backup_path,
+        &stage.join("files"),
         &current_dir,
         &log_path,
     );
-    fs::write(&script_path, script)
-        .with_context(|| format!("写入更新脚本失败：{}", script_path.display()))?;
+    fs::write(&script_path, format!("\u{feff}{script}")).context("Cannot write update helper")?;
 
     let mut command = Command::new("powershell");
     command
@@ -259,85 +226,102 @@ pub(crate) fn schedule_self_replace_and_restart(
     command
         .spawn()
         .with_context(|| format!("启动更新助手失败：{}", script_path.display()))?;
-    report_update_progress(
-        &progress,
-        1.0,
-        "准备重启",
-        "工具箱将关闭，更新助手会替换当前文件并重新启动。",
-    );
     Ok(())
 }
 
 fn build_self_update_script(
     process_id: u32,
     source: &Path,
-    target: &Path,
-    backup: &Path,
     working_dir: &Path,
     log_path: &Path,
 ) -> String {
     format!(
-        r#"$ErrorActionPreference = 'Stop'
-$ProcessIdToWait = {process_id}
-$Source = {source}
-$Target = {target}
-$Backup = {backup}
-$WorkingDir = {working_dir}
-$LogPath = {log_path}
-function Write-UpdateLog([string]$Text) {{
-    $line = '[{{0}}] {{1}}' -f (Get-Date -Format o), $Text
-    Add-Content -LiteralPath $LogPath -Encoding UTF8 -Value $line
-}}
-try {{
-    Write-UpdateLog 'waiting for current process to exit'
-    for ($i = 0; $i -lt 160; $i++) {{
-        $running = Get-Process -Id $ProcessIdToWait -ErrorAction SilentlyContinue
-        if ($null -eq $running) {{ break }}
-        Start-Sleep -Milliseconds 250
-    }}
-    if ($null -ne (Get-Process -Id $ProcessIdToWait -ErrorAction SilentlyContinue)) {{
-        throw 'current process did not exit in time'
-    }}
-    for ($try = 0; $try -lt 80; $try++) {{
-        try {{
-            if (!(Test-Path -LiteralPath $Source -PathType Leaf)) {{
-                throw ('update source missing: ' + $Source)
-            }}
-            if (Test-Path -LiteralPath $Backup) {{
-                Remove-Item -LiteralPath $Backup -Force -ErrorAction SilentlyContinue
-            }}
-            if (Test-Path -LiteralPath $Target) {{
-                Move-Item -LiteralPath $Target -Destination $Backup -Force
-            }}
-            Move-Item -LiteralPath $Source -Destination $Target -Force
-            Write-UpdateLog 'replacement complete; restarting'
-            Start-Process -FilePath $Target -WorkingDirectory $WorkingDir
-            if (Test-Path -LiteralPath $Backup) {{
-                Remove-Item -LiteralPath $Backup -Force -ErrorAction SilentlyContinue
-            }}
-            Remove-Item -LiteralPath $MyInvocation.MyCommand.Path -Force -ErrorAction SilentlyContinue
-            exit 0
-        }} catch {{
-            Write-UpdateLog ('replace attempt ' + $try + ' failed: ' + $_.Exception.Message)
-            if ((Test-Path -LiteralPath $Backup -PathType Leaf) -and !(Test-Path -LiteralPath $Target)) {{
-                Move-Item -LiteralPath $Backup -Destination $Target -Force -ErrorAction SilentlyContinue
-            }}
-            Start-Sleep -Milliseconds 250
-        }}
-    }}
-    throw 'could not replace executable'
-}} catch {{
-    Write-UpdateLog ('fatal: ' + $_.Exception.ToString())
-    exit 1
-}}
-"#,
-        process_id = process_id,
-        source = powershell_single_quoted_path(source),
-        target = powershell_single_quoted_path(target),
-        backup = powershell_single_quoted_path(backup),
-        working_dir = powershell_single_quoted_path(working_dir),
-        log_path = powershell_single_quoted_path(log_path),
+        "$WaitId = {process_id}\r\n$Source = {}\r\n$Root = {}\r\n$LogPath = {}\r\n{}",
+        powershell_single_quoted_path(source),
+        powershell_single_quoted_path(working_dir),
+        powershell_single_quoted_path(log_path),
+        include_str!("apply_update.ps1")
     )
+}
+
+fn safe_package_path(name: &str) -> bool {
+    let allowed = name.starts_with("components/")
+        || matches!(name, "BRT.exe" | "SHA256SUMS.txt")
+        || (!name.contains('/')
+            && [".md", ".html", ".txt"]
+                .iter()
+                .any(|suffix| name.ends_with(suffix)));
+    allowed
+        && name.split('/').all(|part| {
+            let device = part.split('.').next().unwrap_or("").to_ascii_uppercase();
+            !part.is_empty()
+                && !part.ends_with(['.', ' '])
+                && !part
+                    .chars()
+                    .any(|c| c.is_control() || r#"<>:"\|?*"#.contains(c))
+                && !matches!(
+                    device.as_str(),
+                    "CON" | "AUX" | "PRN" | "NUL" | "CONIN$" | "CONOUT$"
+                )
+                && !(device.starts_with("COM") || device.starts_with("LPT"))
+                    .then(|| device.chars().skip(3).collect::<String>())
+                    .is_some_and(|s| {
+                        matches!(
+                            s.as_str(),
+                            "1" | "2" | "3" | "4" | "5" | "6" | "7" | "8" | "9" | "¹" | "²" | "³"
+                        )
+                    })
+        })
+}
+
+pub(super) fn prepare_package(zip: &Path, stage: &Path, progress: ProgressReporter) -> Result<()> {
+    report_update_progress(&progress, 0.98, "解压更新", "正在准备完整玩家包。");
+    unpack_package(zip, &stage.join("files"))
+}
+
+fn unpack_package(path: &Path, dest: &Path) -> Result<()> {
+    let mut zip = zip::ZipArchive::new(File::open(path)?)?;
+    anyhow::ensure!(zip.len() <= 4096, "Too many package entries");
+    fs::create_dir(dest)?;
+    let mut seen = HashSet::new();
+    let mut budget = 2 * 1024 * 1024 * 1024u64;
+    for i in 0..zip.len() {
+        let entry = zip.by_index(i)?;
+        let name = entry.name().to_owned();
+        anyhow::ensure!(
+            !entry.is_symlink()
+                && !entry.is_dir()
+                && entry.enclosed_name().is_some()
+                && safe_package_path(&name)
+                && seen.insert(name.to_lowercase()),
+            "Invalid or duplicate package path: {name}"
+        );
+        let size = entry.size();
+        budget = budget
+            .checked_sub(size)
+            .context("Unpacked package too large")?;
+        let to = dest.join(name);
+        fs::create_dir_all(to.parent().context("Missing package directory")?)?;
+        let copied = std::io::copy(&mut entry.take(size + 1), &mut File::create_new(to)?)?;
+        anyhow::ensure!(copied == size, "Invalid uncompressed entry size");
+    }
+    validate_downloaded_exe(&dest.join("BRT.exe"))?;
+    anyhow::ensure!(
+        seen.contains("sha256sums.txt"),
+        "Missing player package manifest"
+    );
+    Ok(())
+}
+
+pub(super) fn create_update_stage() -> Result<PathBuf> {
+    let exe = std::env::current_exe()?;
+    let stage = exe
+        .parent()
+        .context("Missing executable directory")?
+        .join(format!(".brt-update-{}", Uuid::new_v4()));
+    fs::create_dir(&stage)
+        .context("Cannot stage the update beside BRT.exe; check install directory permissions")?;
+    Ok(stage)
 }
 
 fn powershell_single_quoted_path(path: &Path) -> String {
@@ -345,36 +329,16 @@ fn powershell_single_quoted_path(path: &Path) -> String {
     format!("'{text}'")
 }
 
-fn release_asset_file_name(tag: &str) -> String {
-    let version = format_version_for_display(tag);
-    let version = version
-        .chars()
-        .map(|ch| {
-            if ch.is_ascii_alphanumeric() || matches!(ch, '.' | '-' | '_') {
-                ch
-            } else {
-                '_'
-            }
-        })
-        .collect::<String>();
-    format!("boundary_toolbox-{version}.exe")
-}
-
 fn download_asset_to_dir(
     url: &str,
     dir: &Path,
-    file_name: &str,
+    asset: &GitHubAsset,
     network_proxy_url: &str,
     progress: &ProgressReporter,
 ) -> Result<PathBuf> {
     fs::create_dir_all(dir).with_context(|| format!("创建下载目录失败：{}", dir.display()))?;
-    let target = dir.join(file_name);
-    let temp = dir.join(format!(".{file_name}.download"));
-    if temp.exists() {
-        fs::remove_file(&temp)
-            .with_context(|| format!("删除旧临时文件失败：{}", temp.display()))?;
-    }
-
+    let target = dir.join("package.zip");
+    let temp = dir.join("package.partial");
     let mut response = build_blocking_http_client(network_proxy_url)?
         .timeout(Duration::from_secs(180))
         .build()
@@ -385,10 +349,11 @@ fn download_asset_to_dir(
         .context("请求更新文件失败")?
         .error_for_status()
         .context("更新文件下载接口返回错误")?;
-    let total_size = response.content_length();
+    let total_size = Some(asset.size);
+    let mut digest = Sha256::new();
 
     {
-        let mut output = File::create(&temp)
+        let mut output = File::create_new(&temp)
             .with_context(|| format!("创建临时下载文件失败：{}", temp.display()))?;
         let mut buffer = [0u8; 64 * 1024];
         let mut downloaded = 0u64;
@@ -398,6 +363,11 @@ fn download_asset_to_dir(
             if count == 0 {
                 break;
             }
+            anyhow::ensure!(
+                downloaded + count as u64 <= asset.size,
+                "Response exceeds published size"
+            );
+            digest.update(&buffer[..count]);
             output
                 .write_all(&buffer[..count])
                 .context("写入更新文件失败")?;
@@ -414,6 +384,7 @@ fn download_asset_to_dir(
                 );
             }
         }
+        verify_size_and_hash(asset, downloaded, &format!("{:x}", digest.finalize()))?;
         output
             .flush()
             .with_context(|| format!("刷新临时下载文件失败：{}", temp.display()))?;
@@ -423,9 +394,8 @@ fn download_asset_to_dir(
         progress,
         0.88,
         "校验更新文件",
-        "正在校验 Windows 可执行文件。",
+        "已核对发布包大小和 SHA-256。",
     );
-    validate_downloaded_exe(&temp)?;
     report_update_progress(
         progress,
         0.94,
@@ -511,21 +481,15 @@ fn validate_downloaded_exe(path: &Path) -> Result<()> {
 
 /// 设置页紧凑状态文本。
 pub(crate) fn update_status_text(result: &UpdateCheckResult, language: i32) -> String {
-    let pr = result
-        .project_rebound_local_tag
-        .as_deref()
-        .or(result.project_rebound_tag.as_deref())
-        .map(|tag| format!(" | PR {}", format_version_for_display(tag)))
-        .unwrap_or_default();
     if result.is_newer {
         format!(
-            "{}{}{pr}",
+            "{}{}",
             crate::app::i18n::tr(language, "发现新版本：", "New version: ", "新バージョン: "),
             format_version_for_display(&result.latest_tag)
         )
     } else {
         format!(
-            "{}{}{pr}",
+            "{}{}",
             crate::app::i18n::tr(language, "已是最新：", "Up to date: ", "最新版です: "),
             format_version_for_display(APP_VERSION)
         )
@@ -534,93 +498,14 @@ pub(crate) fn update_status_text(result: &UpdateCheckResult, language: i32) -> S
 
 /// 弹窗详细文本。
 pub(crate) fn update_dialog_text(result: &UpdateCheckResult, language: i32) -> String {
-    let pr_cur = result
-        .project_rebound_local_tag
-        .as_deref()
-        .map(format_version_for_display)
-        .unwrap_or_else(|| {
-            crate::app::i18n::tr(
-                language,
-                "（未安装）",
-                "(Not installed)",
-                "（未インストール）",
-            )
-            .to_string()
-        });
-    let pr_latest = result
-        .project_rebound_tag
-        .as_deref()
-        .map(format_version_for_display)
-        .unwrap_or_else(|| {
-            crate::app::i18n::tr(language, "（未知）", "(Unknown)", "（不明）").to_string()
-        });
-    let pr_time = result
-        .project_rebound_published_at
-        .as_deref()
-        .unwrap_or("-");
-    let pr_link = result
-        .project_rebound_url
-        .as_deref()
-        .unwrap_or("https://github.com/STanJK/ProjectRebound/releases");
-
-    let toolbox_section = format!(
-        "{}{}\n{}{} ({})\n{}\n",
-        crate::app::i18n::tr(language, "工具箱版本：", "Toolbox: ", "ツールボックス: "),
-        format_version_for_display(APP_VERSION),
-        crate::app::i18n::tr(language, "工具箱最新：", "Latest: ", "最新: "),
-        format_version_for_display(&result.latest_tag),
+    format!(
+        "{}: {} → {}\n{}\n{}",
+        crate::app::i18n::tr(language, "工具箱版本", "Toolbox version", "ツールボックス"),
+        APP_VERSION,
+        result.latest_tag,
         result.published_at,
-        result.release_url,
-    );
-    let pr_section = format!(
-        "{}{}\n{}{} ({})\n{}",
-        crate::app::i18n::tr(
-            language,
-            "社区服版本：",
-            "ProjectRebound: ",
-            "ProjectRebound: "
-        ),
-        pr_cur,
-        crate::app::i18n::tr(language, "社区服最新：", "Latest PR: ", "PR最新: "),
-        pr_latest,
-        pr_time,
-        pr_link,
-    );
-
-    if result.pr_is_newer || result.is_newer {
-        format!(
-            "{}\n\n{}\n{}",
-            if result.is_newer {
-                crate::app::i18n::tr(
-                    language,
-                    "发现新版本，点击安装/更新后会自动下载并重启。",
-                    "New version found. Click Install/Update to download and restart.",
-                    "新しいバージョンが見つかりました。インストール/更新をクリックすると再起動します。",
-                )
-            } else {
-                crate::app::i18n::tr(
-                    language,
-                    "社区服有可用更新，点击安装/更新后会自动下载。",
-                    "ProjectRebound update available. Click Install/Update to download.",
-                    "ProjectRebound の更新があります。インストール/更新をクリックするとダウンロードします。",
-                )
-            },
-            toolbox_section,
-            pr_section,
-        )
-    } else {
-        format!(
-            "{}\n\n{}\n{}",
-            crate::app::i18n::tr(
-                language,
-                "当前已经是最新版本。",
-                "You are already on the latest version.",
-                "現在のバージョンは最新版です。",
-            ),
-            toolbox_section,
-            pr_section,
-        )
-    }
+        result.release_url
+    )
 }
 
 fn format_version_for_display(value: &str) -> String {
@@ -719,16 +604,148 @@ mod tests {
         );
     }
 
+    fn release_fixture() -> GitHubRelease {
+        serde_json::from_value(serde_json::json!({
+          "tag_name":"v19.21.0","html_url":"https://github.com/teacateet/BoundaryToolbox/releases/tag/v19.21.0",
+          "assets":[{"name":"other.exe","browser_download_url":"unused","size":12},
+            {"name":"BRT-19.21.0-preview-win64.zip","size":3,"digest":format!("sha256:{:x}",Sha256::digest(b"abc")),
+             "browser_download_url":"https://github.com/teacateet/BoundaryToolbox/releases/download/v19.21.0/BRT-19.21.0-preview-win64.zip"}]
+        })).unwrap()
+    }
+
     #[test]
-    fn creates_versioned_asset_file_name() {
-        assert_eq!(
-            release_asset_file_name("v19.19.91"),
-            "boundary_toolbox-19.19.91.exe"
+    fn release_selects_only_exact_versioned_player_zip() {
+        let mut r = release_fixture();
+        assert_eq!(verified_asset(&r).unwrap().size, 3);
+        r.assets[1].browser_download_url.push_str("?other");
+        assert!(verified_asset(&r).is_err());
+        r.assets.pop();
+        assert!(verified_asset(&r).is_err());
+    }
+
+    #[test]
+    fn refuses_missing_or_invalid_release_integrity_metadata() {
+        for d in [
+            None,
+            Some("sha1:123".into()),
+            Some(format!("sha256:{}", "x".repeat(64))),
+        ] {
+            let mut r = release_fixture();
+            r.assets[1].digest = d;
+            assert!(verified_asset(&r).is_err());
+        }
+        let mut r = release_fixture();
+        r.assets[1].size = 0;
+        assert!(verified_asset(&r).is_err());
+    }
+
+    #[test]
+    fn rejects_truncated_and_same_length_corrupt_downloads() {
+        let r = release_fixture();
+        let a = verified_asset(&r).unwrap();
+        let sha = format!("{:x}", Sha256::digest(b"abc"));
+        assert!(verify_size_and_hash(a, 3, &sha).is_ok());
+        assert!(verify_size_and_hash(a, 2, &sha).is_err());
+        assert!(verify_size_and_hash(a, 3, &format!("{:x}", Sha256::digest(b"abd"))).is_err());
+    }
+
+    #[test]
+    fn refuses_windows_aliases_links_to_profile_and_traversal_names() {
+        for s in [
+            "../BRT.exe",
+            "components/../profile.txt",
+            "components/aux.txt",
+            "components/file:stream",
+            "components/a. ",
+            "components/COM1.dll",
+            "components/x\\evil",
+            "orbital_profile/log.txt",
+            "components//p",
+            "C:/evil",
+            "components/./x",
+        ] {
+            assert!(!safe_package_path(s), "{s}");
+        }
+        assert!(safe_package_path("components/gameplay/live39/Payload.dll"));
+    }
+
+    fn unpack_fixture(names: &[(&str, &[u8])]) -> Result<()> {
+        let root = std::env::temp_dir().join(format!("brt-unpack-test-{}", Uuid::new_v4()));
+        fs::create_dir(&root)?;
+        let result = (|| {
+            let path = root.join("fixture.zip");
+            let mut z = zip::ZipWriter::new(File::create(&path)?);
+            for (name, data) in names {
+                z.start_file(*name, zip::write::SimpleFileOptions::default())?;
+                z.write_all(data)?;
+            }
+            drop(z.finish()?);
+            let dest = root.join("files");
+            unpack_package(&path, &dest)?;
+            for (name, data) in names {
+                assert_eq!(&fs::read(dest.join(name))?, data);
+            }
+            Ok(())
+        })();
+        fs::remove_dir_all(root)?;
+        result
+    }
+
+    #[test]
+    fn extracts_executable_components_and_guide_together() {
+        assert!(
+            unpack_fixture(&[
+                ("BRT.exe", b"MZ-test"),
+                ("SHA256SUMS.txt", b"manifest"),
+                ("components/a.cjs", b"new component"),
+                ("BRT-玩家安装指南.html", b"guide")
+            ])
+            .is_ok()
         );
-        assert_eq!(
-            release_asset_file_name("release v19/19/91"),
-            "boundary_toolbox-release_v19_19_91.exe"
+    }
+
+    #[test]
+    fn rejects_missing_executable_manifest_and_case_collisions() {
+        assert!(unpack_fixture(&[("SHA256SUMS.txt", b"manifest")]).is_err());
+        assert!(unpack_fixture(&[("BRT.exe", b"MZ")]).is_err());
+        assert!(
+            unpack_fixture(&[
+                ("BRT.exe", b"MZ"),
+                ("SHA256SUMS.txt", b"manifest"),
+                ("components/X", b"x"),
+                ("components/x", b"y")
+            ])
+            .is_err()
         );
+    }
+
+    // Optional release audit. It uses the production checker and downloader, but
+    // supplies an older comparison version; this is not a legacy binary test.
+    #[test]
+    #[ignore = "requires a published release and an isolated evidence directory"]
+    fn published_player_package_verifies_and_unpacks() -> Result<()> {
+        let old = std::env::var("BRT_AUDIT_FROM_VERSION")?;
+        let expected_tag = std::env::var("BRT_AUDIT_EXPECT_TAG")?;
+        let root =
+            PathBuf::from(std::env::var_os("BRT_AUDIT_DEST").context("Missing audit destination")?);
+        fs::create_dir(&root)?;
+        let r = check_release_for_version("", &old)?;
+        anyhow::ensure!(
+            r.is_newer && r.latest_tag == expected_tag,
+            "Unexpected published version"
+        );
+        let progress: ProgressReporter = std::sync::Arc::new(|_| {});
+        let asset = r.asset.as_ref().context("Missing verified release asset")?;
+        let zip = download_asset_to_dir(&asset.browser_download_url, &root, asset, "", &progress)?;
+        prepare_package(&zip, &root, progress)?;
+        println!(
+            "Verified and unpacked {} from {} ({} bytes, {})",
+            r.latest_tag,
+            old,
+            asset.size,
+            expected_hash(asset)?
+        );
+        Ok(())
     }
 
     #[test]

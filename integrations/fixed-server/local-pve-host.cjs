@@ -13,19 +13,21 @@ const modes = new Map([
   ['hard',   {suffix: 'Hard',   maps: ['OSS', 'CircularX']}]
 ]);
 
+const pvp = {Purge:['OSS','MiniFarm','CircularX'],Rush:['OSS','MiniFarm','CircularX','Warehouse','DataCenter'],
+  CapFlag:['DataCenter','RelayStation'],Conquest:['GangesRiver','Oriolus']};
 function offlineRoom(values) {
   const [map, difficulty, rawPort, archive] = values;
   const port = Number(rawPort);
-  const mode = modes.get(difficulty);
+  const versus=Object.hasOwn(pvp,difficulty), mode=versus?{maps:pvp[difficulty]}:modes.get(difficulty);
   if (values.length !== 4 || !mode ||
       !Number.isInteger(port) || String(port) !== rawPort || port < 1024 || port > 65535 ||
       [6969, 8000, 9000, 9001].includes(port) || archive !== 'http://127.0.0.1:8000')
     throw Error('Invalid local room');
   if (!mode.maps.includes(map)) throw Error('Map not supported at this difficulty');
-  const bp = 'BP_PBGameMode_Rush_PVE_' + mode.suffix;
+  const bp = versus?'PBGameMode_'+difficulty+'_BP':'BP_PBGameMode_Rush_PVE_'+mode.suffix;
   const args = ['-log', '-server', '-nullrhi', '-nosplash', '-NoWindow', '-map=' + map,
     '-mode=/Game/Online/GameMode/' + bp + '.' + bp + '_C', '-port=' + port, '-external=' + port,
-    '-pve', '-MULTIHOME=127.0.0.1', '-LogicServerURL=' + archive, '-servername=BRT', '-serverregion=LOCAL'];
+    ...(versus?[]:['-pve']), '-LogicServerURL=' + archive, '-servername=BRT', '-serverregion=LOCAL'];
   return {map, difficulty, port, args};
 }
 
@@ -73,7 +75,7 @@ function launch(values) {
   const dir = fs.realpathSync.native('.');
   if (path.basename(dir) !== `BRT-Auto-${difficulty}-${map}-${port}`) throw Error('Wrong room directory');
   const cfg = JSON.parse(fs.readFileSync(path.join(dir, 'serverconfig.json'), 'utf8'));
-  if (cfg.map !== map || cfg.difficulty !== difficulty || cfg.mode !== 'pve' || cfg.offline !== true ||
+  if (cfg.map !== map || cfg.difficulty !== difficulty || cfg.mode !== (Object.hasOwn(pvp,difficulty)?'pvp':'pve') || (cfg.mode==='pvp' && cfg.playlist!==difficulty) || cfg.offline !== true ||
       cfg.port !== port || cfg.externalPort !== port || cfg.serverName !== 'BRT' || cfg.serverRegion !== 'LOCAL')
     throw Error('Room configuration changed');
   const game = path.join(path.dirname(dir), 'ProjectBoundarySteam-Win64-Shipping.exe');

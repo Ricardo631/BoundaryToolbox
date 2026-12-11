@@ -77,7 +77,7 @@ test('service log reports explicit requests, downstream results and presence sep
 
 test('retail armory panels bind the same TestWeaponInputAction to GoRange', () => {
   const ui = process.env.BOUNDARY_UI_PROPERTIES ||
-    'C:/BrtWork/Assets/exports/ui-current/properties/ProjectBoundary/Content/UI';
+    'fixtures/external/ProjectBoundary/Content/UI';
   for (const name of ['UMG_Panel_Base', 'UMG_Panel_EditCharacterSlot', 'UMG_Panel_EditWeaponSlot']) {
     const file = path.join(ui, 'Menu/CustomizeSystem/Panel', name + '.json');
     const rows = JSON.parse(fs.readFileSync(file, 'utf8').replace(/^\uFEFF/, ''));
@@ -99,12 +99,7 @@ function stageRelease(dir, patched, { matcherPort, progress, ready, setupSource 
   assert.equal(sha(bytes), '14ae33e2731895279f39fdfaf6295cd59bc2e2a8deea780e166dd5665d01ad89');
   if (setupSource) setupSource(app);
   if (patched) {
-    const git = args => {
-      // 零售压缩包里的 index.js 是 LF；Windows 检出补丁的 CR 不应变成上下文的一部分。
-      const input = args[0] === 'apply' ? fs.readFileSync(args.at(-1), 'utf8').replaceAll('\r\n', '\n') : undefined;
-      return execFileSync('git', input === undefined ? args : [...args.slice(0, -1), '-'],
-        { cwd: app, windowsHide: true, input });
-    };
+    const git = args => execFileSync('git', args, { cwd: app, windowsHide: true });
     git(['init', '--quiet', '--template=']);
     git(['apply', '--check', path.join(__dirname, 'playlist.patch')]);
     git(['apply', path.join(__dirname, 'playlist.patch')]);
@@ -143,7 +138,89 @@ function stageRelease(dir, patched, { matcherPort, progress, ready, setupSource 
   return app;
 }
 
-const {httpJson,withLogin}=require('./test-lobby-client.cjs');
+async function httpJson(port, route, body) {
+  return new Promise((resolve, reject) => {
+    const req = http.request({ host: '127.0.0.1', port, path: route, method: body ? 'POST' : 'GET',
+      agent: false, headers: { 'Content-Type': 'application/json' }, timeout: 4000 }, res => {
+      let raw = '';
+      res.setEncoding('utf8');
+      res.on('data', data => { raw += data; });
+      res.on('error', reject);
+      res.on('end', () => {
+        try { assert.equal(res.statusCode, 200); resolve(JSON.parse(raw)); }
+        catch (error) { reject(error); }
+      });
+    });
+    req.on('timeout', () => req.destroy(new Error('Local HTTP timeout')));
+    req.on('error', reject);
+    req.end(body && JSON.stringify(body));
+  });
+}
+
+async function withLogin(app, ports, account, run, beforeBind) {
+  async function login(playerId) {
+    const session = await httpJson(ports.http, '/connectServer', { playerId, platform: 'steam', version: '124840' });
+    assert.equal(session.userId, playerId);
+    assert.equal(session.endpoint, '127.0.0.1:' + ports.rpc);
+    assert.ok(session.gateToken);
+    return session;
+  }
+  const session = await login(account);
+  const pb = require(path.join(app, 'node_modules/protobufjs'));
+  const type = (dir, name) => pb.loadSync(path.join(app, 'game/proto', dir, name + '.proto'))
+    .lookupType('ProjectBoundary.' + name);
+  const envelope = type('Request', 'RequestWrapper');
+  const response = type('Response', 'ResponseWrapper');
+  const socket = net.createConnection(ports.rpc, '127.0.0.1');
+  socket.setTimeout(4000, () => socket.destroy(new Error('Local menu RPC timeout')));
+  try {
+    await once(socket, 'connect');
+    const stream = socket[Symbol.asyncIterator]();
+    let pending = Buffer.alloc(0), id = 0;
+    async function receive(wrapper) {
+      while (pending.length < 4 || pending.length < 4 + pending.readUInt32BE()) {
+        const chunk = await stream.next();
+        if (chunk.done) throw new Error('Menu RPC closed before response');
+        pending = Buffer.concat([pending, chunk.value]);
+      }
+      const end = 4 + pending.readUInt32BE();
+      const reply = wrapper.decode(pending.subarray(4, end));
+      pending = pending.subarray(end);
+      return reply;
+    }
+    function frame(messageId, route, request) {
+      const bytes = envelope.encode({ MessageId: messageId, RPCPath: route, Message: request }).finish();
+      const prefix = Buffer.alloc(4);
+      prefix.writeUInt32BE(bytes.length);
+      return Buffer.concat([prefix, bytes]);
+    }
+    async function rpc(route, request, wrapper = response) {
+      socket.write(frame(++id, route, request));
+      const reply = await receive(wrapper);
+      assert.equal(reply.MessageId, id);
+      assert.ok(reply.RPCPath === route, 'reply route matches request');
+      if (wrapper === response) assert.equal(reply.ErrorCode, 0);
+      return reply.Message;
+    }
+    async function pipeline(calls) {
+      const first = id + 1;
+      socket.write(Buffer.concat(calls.map(([route, request]) => frame(++id, route, request))));
+      for (const [index, [route]] of calls.entries()) {
+        const reply = await receive(response);
+        assert.deepEqual([reply.MessageId, reply.RPCPath, reply.ErrorCode], [first + index, route, 0]);
+      }
+    }
+    async function push(method) {
+      const reply = await receive(response);
+      assert.deepEqual([reply.MessageId, reply.RPCPath, reply.ErrorCode], [-1, method, 0]);
+      return Buffer.from(reply.Message);
+    }
+    const bind = session => rpc(session.gateToken, Buffer.alloc(0), envelope);
+    if (beforeBind) await beforeBind(rpc, type);
+    await bind(session);
+    await run(rpc, type, async playerId => bind(await login(playerId)), push, pipeline, socket.localPort);
+  } finally { socket.destroy(); }
+}
 
 function partyClient(rpc, type) {
   const empty = Buffer.alloc(0);
@@ -195,7 +272,8 @@ async function exerciseSoloParties(app, ports, readRegions) {
       await a.set('InTutorial');
       assert.deepEqual(await b.members(), [[second, 'InHall']]);
       assert.deepEqual(await a.members(), [[third, 'InTutorial']]);
-      assert.equal((await peerRpc('/party.party/Get', Buffer.alloc(0))).length, 0);
+      const get = require(path.join(app,'node_modules/protobufjs')).loadSync(path.join(app,'party.proto')).lookupType('BoundaryPartyProto.GetResp');
+      assert.deepEqual(get.decode(await peerRpc('/party.party/Get', Buffer.alloc(0))).party.members.map(m => m.userId), [second]);
     });
   }, async (rpc, type) => {
     // 此时 HTTP 会话已签发，当前 RPC 连接尚未绑定。
@@ -291,10 +369,10 @@ function stageRegionSources(dir) {
   assert.ok(fs.existsSync(path.join(kit, 'region-catalog.patch')), 'registered production region patch');
   const sources = new Map([['projectrebound-release-v0.8.4', release]]);
   for (const [kind, origin, files] of [
-    ['metaserver-main-007850d0', process.env.PROFILE_TEST_MAIN || 'C:/BrtWork/SDK/BoundaryMetaServer-main',
+    ['metaserver-main-007850d0', process.env.PROFILE_TEST_MAIN || 'fixtures/external/bianjingyouxiqidong/BoundaryMetaServer-main',
       ['index.js', 'game/definitions', 'game/proto']],
     ['local-archive-3961c933', process.env.BOUNDARY_META_SNAPSHOT ||
-      'C:/BrtWork/SDK/sdk-fixture/validation-server',
+      'fixtures/external/bianjingyouxiqidong/.codex-repair-20261114-loadout/validation-server',
       ['index.js', 'game/definitions', 'game/proto', 'game/loadoutStore.js', 'game/definitionIndex.js']],
   ]) {
     const copy = path.join(dir, kind);
@@ -341,7 +419,7 @@ async function reserveTcpAndUdp() {
 }
 
 async function exerciseAutoPool(app, ports, signer, archiveCheck = false) {
-  const fixtureAccount = '76561198185503627';
+  const fixtureAccount = '76561198000007901';
   const control = net.createServer(), join = net.createServer(), sockets = new Set();
   let game = dgram.createSocket('udp4');
   let prepares = 0;
@@ -481,7 +559,7 @@ async function exerciseAutoPool(app, ports, signer, archiveCheck = false) {
         await route('QueryUnityMatchmaking');
         const canRead = mode === modes[1], token = randomBytes(32);
         const verifier = createHash('sha256').update(token).digest('hex');
-        const owner = mode === modes[2] ? '76561198112699624' : fixtureAccount;
+        const owner = mode === modes[2] ? '76561198000007902' : fixtureAccount;
         const signature = require('node:crypto').createHmac('sha256', signer)
           .update(['brt-local-room-v1',runId,attempt.id,owner,verifier].join('\n')).digest('hex');
         const proof = { owner, verifier, signature: mode === modes[0] ? '0'.repeat(64) : signature };
@@ -505,7 +583,7 @@ async function exerciseAutoPool(app, ports, signer, archiveCheck = false) {
         peer.socket.write(JSON.stringify({ op: 'ready', nonce: joinIpc.nonce, requestId: offer.requestId }) + '\n');
         assert.deepEqual(await peer.read(), { op: 'commit', requestId: offer.requestId, nonce: joinIpc.nonce });
         assert.equal(await admit(fixtureAccount,verifier),403);
-        assert.equal(await admit('76561198112699624'),403);
+        assert.equal(await admit('76561198000007902'),403);
         assert.equal(await admit(fixtureAccount),canRead ? 204 : 403);
         if (canRead) {
           // 独立读方按原作字段号读取目录。观察结果不能当成首生或重生。
@@ -694,24 +772,6 @@ async function exerciseRegions(app, expected, revised, fixedQos = revised, poolO
           }
           const full = await playlists();
           assert.deepEqual(full.PVE.map(row => row.Name), ['Rush_PVE_Easy', 'Rush_PVE_Normal', 'Rush_PVE_Hard']);
-          // 原生卡选择的是本次请求；跨版本缓存和错误的图不能得到成功应答。
-          const pool = {v:1, autoPool:true, nextMatch:1, runId:randomUUID(), expiresAt:Date.now()+14000,
-            mode:'pve', offline:true, controlIpc:{v:1, port:bridge.address().port, nonce:randomBytes(32).toString('hex')}};
-          const cardStart = id => type('Request','StartMatchmakingRequest').encode({GameMode:id,
-            Payload:{MatchmakingRequestorUserId:fixtureAccount}}).finish();
-          fs.writeFileSync(file, JSON.stringify(pool));
-          const cards = await playlists(), any = cards.PVE.find(row => row.Name === 'BRT_NEXT_Any');
-          assert.deepEqual(any.GameModeList, ['BRT_NEXT_Any']);
-          assert.equal([...cards.PVE].sort((a,b) => a.Priority-b.Priority)[0].Name, any.Name);
-          assert.ok(cards.PVE.some(row => row.Name === 'BRT_NEXT_Hard_OSS'));
-          assert.ok(!cards.PVE.some(row => row.Name === 'BRT_NEXT_Hard_DataCenter'));
-          assert.deepEqual(cards.PVP, full.PVP);
-          for (const [id, expiresAt] of [['BRT_NEXT_Hard_DataCenter',Date.now()+14000], [any.Name,Date.now()-1]]) {
-            fs.writeFileSync(file, JSON.stringify({...pool, expiresAt}));
-            assert.equal(type('Response','StartMatchmakingResponse').decode(
-              await rpc(prefix+'StartUnityMatchmaking',cardStart(id))).StatusCode, 1);
-          }
-          fs.unlinkSync(file);
           for (const [difficulty, map] of [['normal', 'CircularX'], ['easy', 'Warehouse'], ['hard', 'OSS']]) {
             const plan = pvePlan(table, difficulty.toUpperCase() + ' BOT', map);
             const lease = { v: 1, runId: randomUUID(), expiresAt: Date.now() + 14000,
@@ -847,7 +907,7 @@ async function exerciseRegions(app, expected, revised, fixedQos = revised, poolO
   const selectedRoom = revised && fixedQos;
   assert.equal(report.events.regionRequest.count, selectedRoom ? 3 : 1);
   assert.equal(report.events.qosRequest.count, expected.length * 3);
-  assert.equal(report.events.startRequest.count, selectedRoom ? 10 : 0);
+  assert.equal(report.events.startRequest.count, selectedRoom ? 8 : 0);
   assert.equal(report.events.regionReply.count, selectedRoom ? 3 : Number(revised));
   assert.equal(report.events.discoveryReply.count, Number(revised));
   if (revised) assert.deepEqual(report.replies.find(row => row.via === 'rpc').names, expected.map(row => row.name));

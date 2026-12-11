@@ -18,6 +18,8 @@ const names = execFileSync('tar', ['-tf', archive], { encoding: 'utf8' }).split(
 if (names.length !== 44 || new Set(names).size !== names.length) throw new Error('Unexpected release code inventory');
 const read = name => execFileSync('tar', ['-xOf', archive, prefix + name], { windowsHide: true });
 const files = Object.fromEntries(names.map(name => [name, read(name).toString('utf8')]));
+function removeLegacyIdentity(text){return text.replace(/const TEMP_USER_ID = "76561[0-9]{12}";/,'const TEMP_USER_ID = "brt-unidentified";').replace(/const LEGACY_GATE_TOKEN = "eyJ[^"]+";/,'const LEGACY_GATE_TOKEN = require("node:crypto").randomBytes(32).toString("hex");')}
+files['index.js'] = removeLegacyIdentity(files['index.js']);
 const bundle = gzipSync(Buffer.from(JSON.stringify(files)), { level: 9 });
 fs.writeFileSync(path.join(__dirname, 'release-084-code.json.gz'), bundle);
 fs.writeFileSync(path.join(__dirname, 'release-084-LICENSE.txt'), read('LICENSE.txt'));

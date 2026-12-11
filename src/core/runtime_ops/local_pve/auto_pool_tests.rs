@@ -78,7 +78,7 @@ fn installed_empty_room_receives_scoped_launch() -> Result<()> {
         ensure!(room_attestation::read(&lease)? == key,"房间签名无法由同一 Windows 会话复用");
         ensure!(room_attestation::session_key(&lease)? == key,"再次开启大厅更换了已有房间的签名");
         let id = Uuid::new_v4();
-        let grant = spawn_room::Grant::issue(id, "76561198185503627".into(), &Uuid::new_v4().to_string(), &key)?;
+        let grant = spawn_room::Grant::issue(id, "76561198000007901".into(), &Uuid::new_v4().to_string(), &key)?;
         let mut plan = local_pve::Plan::read_dir(&dir)?;
         plan.use_local_archive_host(&files)?;
         let mut again = local_pve::Plan::read_dir(&dir)?;
@@ -187,7 +187,7 @@ fn menu_prepare_cancel_reselect_cold_renew_join_and_release() -> Result<()> {
             lease: lease.clone(),
         },
     )?;
-    pool.spawn_owner = || Some("76561198185503627".into());
+    pool.spawn_owner = || Some("76561198000007901".into());
     pool.spawn_signer = Some([0x73;32]);
     pool.publish(None)?;
     let receipt = || serde_json::from_slice::<Value>(&fs::read(&lease).ok()?).ok();
@@ -293,4 +293,50 @@ fn menu_prepare_cancel_reselect_cold_renew_join_and_release() -> Result<()> {
     assert!(thread.join().unwrap().is_err());
     wait(root, || Room::socket_owner(next_port).ok() == Some(None))?;
     Ok(())
+}
+
+#[test]
+fn shared_purge_launch_cancel_reject_and_shutdown() -> Result<()> {
+    let tmp=Temp(std::env::temp_dir().join(format!("brt-shared-{}",Uuid::new_v4())));
+    let root=&tmp.0;
+    let rt=root.join("profile-runtime");fs::create_dir_all(&rt)?;
+    let lease=rt.join(format!("pve-ready-{}.json","b".repeat(64)));
+    let defs=root.join("game/definitions");fs::create_dir_all(&defs)?;
+    fs::write(defs.join("DT_GameModeDefinition.json"),br#"[{"Name":"DT_GameModeDefinition","Rows":{"Purge":{"MapsForMatch":[{"RowName":"OSS"}]}}}]"#)?;
+    let game=root.join(crate::core::GAME_EXE);
+    let built=hidden_command("rustc").arg(Path::new(DIR).join("shared_game_fixture.rs"))
+        .arg("-o").arg(&game).stderr(Stdio::piped()).output()?;
+    ensure!(built.status.success(),"{}",String::from_utf8_lossy(&built.stderr));
+    let node=hidden_command("node").args(["-p","process.execPath"]).stdout(Stdio::piped()).output()?;
+    let node=PathBuf::from(std::str::from_utf8(&node.stdout)?.trim());
+    let files=LaunchFiles{server_dir:root.clone(),game_exe:game,launcher_exe:root.join("fixture-wrapper.exe"),node_exe:node.clone()};
+    let port=std::net::UdpSocket::bind((Ipv4Addr::LOCALHOST,0))?.local_addr()?.port();
+    let kit=root.join("kit");fs::create_dir(&kit)?;
+    for (name,source) in [("party-runtime.cjs","profile-runtime"),("party.cjs","profile-runtime"),("party-link.cjs","profile-runtime"),("native-menu.cjs","native-menu")] {
+        fs::copy(Path::new(env!("CARGO_MANIFEST_DIR")).join("integrations").join(source).join(name),kit.join(name))?;
+    }
+    let mut profile=Profile(hidden_command(&node).current_dir(root).arg(Path::new(DIR).join("shared_control_fixture.cjs"))
+        .arg(kit.join("party-runtime.cjs")).arg(&lease).arg(port.to_string()).spawn()?);
+    let pid=profile.0.id();
+    wait(root,||root.join("rpc-port").exists())?;
+    let mut pool=Pool::open(root,Deployment{process:ProcessPin::open(pid)?,lease:lease.clone()})?;
+    pool.spawn_owner=||Some("76561198000007901".into());pool.spawn_signer=Some([0x73;32]);pool.publish(None)?;
+    let log=root.join("commands");
+    let lobby=hidden_command(node).current_dir(root).arg(Path::new(DIR).join("join_fixture.cjs")).arg(format!("-pipe={}",pool.pipe))
+        .arg(fs::read_to_string(root.join("rpc-port"))?).arg(&log).spawn()?;
+    let worker=thread::spawn(move ||pool.run(lobby,files,||Ok(Some(pid)),fixture_stage));
+    fs::write(root.join("start"),[])?;
+    wait(root,||root.join("cancelled").exists()).with_context(|| format!("cancel stage: {:?}, journal: {:?}",fs::read_dir(root).map(|d|d.flatten().map(|e|e.file_name()).collect::<Vec<_>>()),fs::read_to_string(root.join("pve-join.log"))))?;
+    wait(root,||Room::socket_owner(port).ok()==Some(None))?;
+    fs::remove_file(root.join("child-started"))?;
+    fs::write(root.join("restart"),[])?;
+    wait(root,||root.join("child-started").exists()).context("shared room not restarted")?;
+    assert!(!root.join("received").exists());
+    fs::write(root.join("publish-fixture"),[])?;
+    wait(root,||root.join("received").exists()).context("shared endpoint not delivered")?;
+    assert!(Room::socket_owner_binding(port,true)?.is_some());
+    profile.0.kill()?;
+    assert!(worker.join().unwrap().is_err());
+    wait(root,||Room::socket_owner(port).ok()==Some(None))?;
+    assert!(!lease.exists());Ok(())
 }

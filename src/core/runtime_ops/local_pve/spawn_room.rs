@@ -11,7 +11,7 @@ const ROOM: &str = "BRT_LOCAL_SPAWN_ROOM";
 const TOKEN: &str = "BRT_LOCAL_SPAWN_TOKEN";
 
 pub(in crate::core::runtime_ops) fn clear(cmd: &mut Command) {
-    cmd.env_remove(ROOM)
+    cmd.env_remove("BRT_PARTY_CONFIG").env_remove("BRT_SHARED_ROOM").env_remove(ROOM)
         .env_remove(TOKEN)
         .env_remove("BRT_SPAWN_ROOMS")
         .env_remove(room_attestation::ENV);
@@ -23,6 +23,7 @@ pub(in crate::core::runtime_ops) struct Grant {
     verifier: String,
     owner: String,
     signature: String,
+    members: Option<Vec<String>>,
 }
 
 impl Grant {
@@ -45,15 +46,31 @@ impl Grant {
             verifier,
             owner,
             signature,
+            members: None,
         })
     }
 
+    pub(in crate::core::runtime_ops) fn restrict(mut self, run: &str, choice: Uuid, signer: &[u8;32], mut members: Vec<String>) -> Result<Self> {
+        use hmac::{Hmac, Mac};
+        members.sort();
+        anyhow::ensure!((2..=10).contains(&members.len()) && members.windows(2).all(|w| w[0]!=w[1]) &&
+            members.iter().all(|id| id.len()==17 && id.parse::<u64>().is_ok_and(|n| (76561197960265729..=76561202255233023).contains(&n))), "无效的对局成员");
+        let mut mac=Hmac::<Sha256>::new_from_slice(signer)?;
+        mac.update(format!("brt-shared-room-v1\n{run}\n{choice}\n{}\n{}\n{}",self.owner,self.verifier,members.join(",")).as_bytes());
+        self.signature=mac.finalize().into_bytes().iter().map(|b|format!("{b:02x}")).collect();
+        self.members=Some(members);
+        Ok(self)
+    }
+
     pub(in crate::core::runtime_ops) fn attach(&self, cmd: &mut Command) {
+        if self.members.is_some() { cmd.env("BRT_SHARED_ROOM","1"); }
         cmd.env(ROOM, &self.room).env(TOKEN, &self.token);
     }
 
     // 校验值经原有已核验的控制连接返回，绝不把可重放的 bearer 给大厅。
     pub(in crate::core::runtime_ops) fn proof(&self) -> serde_json::Value {
-        serde_json::json!({"verifier": self.verifier, "owner": self.owner, "signature": self.signature})
+        let mut value=serde_json::json!({"verifier": self.verifier, "owner": self.owner, "signature": self.signature});
+        if let Some(ids)=&self.members { value["members"]=serde_json::json!(ids); }
+        value
     }
 }

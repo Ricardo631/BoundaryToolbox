@@ -1,0 +1,36 @@
+syntax = "proto3";
+package BoundaryPartyProto;
+
+// 已核对本机档案服务所用的封包字段。
+message RequestWrapper { int32 MessageId = 1; string RPCPath = 2; bytes Message = 3; }
+message ResponseWrapper { int32 MessageId = 1; string RPCPath = 2; int32 ErrorCode = 3; bytes Message = 4; }
+message JSONResponseWrapper { int32 MessageId = 1; string RPCPath = 2; int32 ErrorCode = 3; string JSONMessage = 4; }
+
+message Empty {}
+message CreatePartyResponse { int32 StatusCode = 1; string PartyId = 2; repeated string PartyMembers = 3; }
+message PartyReadyRequest { string PartyId = 1; }
+message StatusResponse { int32 StatusCode = 1; }
+message SetPartyPresenceRequest { string Presence = 1; }
+message PartyMemberPresence { string UserId = 1; string Status = 2; }
+message QueryPartyPresenceResponse { int32 StatusCode = 1; repeated PartyMemberPresence PartyMembers = 2; }
+
+// 请求字段号来自 party_ext.proto 的暂定值；不能视为零售实测。
+message SendInvitationReq { string partyId = 1; string recipientId = 2; }
+message AcceptInvitationReq { string partyId = 1; }
+message RejectInvitationReq { string invitorId = 1; }
+message JoinReq { string partyId = 1; }
+
+// 二进制有 GetReq.partyId / QueryPresenceReq.userIds 名称；以下字段号未核实。
+message GetReq { string partyId = 1; }
+message QueryPresenceReq { repeated string userIds = 1; }
+
+// Get 在上游回空；这是 BRT 的兼容快照，成员 displayName 不作为账号或存档键。
+message PartyMember { string userId = 1; string platform = 2; string platformId = 3; string displayName = 4; }
+message PartyInfo { string partyId = 1; string leaderId = 2; repeated PartyMember members = 3; }
+message GetResp { PartyInfo party = 1; }
+
+// 基于现有 native-menu 的兵票流程，不把此格式外推到原版多人。
+message Region { string RegionId = 1; optional uint32 UnknownUInt = 2; }
+message MatchmakingPayload { string MatchmakingRequestorUserId = 1; repeated Region UnknownMessage = 2; }
+message StartMatchmakingRequest { MatchmakingPayload Payload = 1; string GameMode = 2; repeated string regionIds = 3; }
+message LocalTicketRequest { repeated string userId = 1; string ticketId = 2; }

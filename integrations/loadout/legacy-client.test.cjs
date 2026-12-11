@@ -6,7 +6,7 @@ const fs=require('node:fs'), path=require('node:path');
 const {execFileSync}=require('node:child_process');
 const {fixture}=require('./fixture.cjs'), {managed}=require('./fixture-kit.cjs');
 const sample=require('./probe-minifarm-sample.json');
-const fixed='76561198950613585', a='76561198088975659', b='76561198069447979';
+const fixed='brt-local-owner', a='76561198000008051', b='76561198000008052';
 const socket=(remote,local)=>Object.assign(new EventEmitter(),{remoteAddress:'127.0.0.1',localAddress:'127.0.0.1',remotePort:remote,localPort:local});
 const request=(http)=>({method:'GET',get:()=> 'BoundaryDLL/1.0',params:{playerId:fixed},socket:http});
 const bind=(router,s,id)=>{s.joinAuthenticated=true;s.playerId=id;router.bind(s);};

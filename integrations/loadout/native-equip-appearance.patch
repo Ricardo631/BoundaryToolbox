@@ -185,7 +185,7 @@ diff --git a/game/loadoutStore.js b/game/loadoutStore.js
 +            const token = hasModel ? edit.TokenId : previous.SkinItem;
 +            const paint = hasPaint ? edit.OrnamentId : (token === previous.SkinItem ? previous.PaintItem : "");
 +            // 发行协议的旧款示例和历史互操作测试使用这对 ID，现行定义不再列出它们。
-+            const legacySuit = roleId.toUpperCase() === "PEACE" && "PEACE_TOK-DOS-01" === token;
++            const legacySuit = roleId.toUpperCase() === "PEACE" && token === "PEACE_TOK-DOS-01";
 +            if (!token || (!definition.spaceSuitSkinScope.has(token) && !legacySuit)) return false;
 +            const normalized = legacySuit ? ((paint === "" || paint === "None" || paint === token + "_PTOriginal") ? paint : null) :
 +                require("../role-paint-scope.cjs").canonicalCharacterPaint(token, paint);

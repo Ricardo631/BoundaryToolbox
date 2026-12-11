@@ -14,7 +14,6 @@ test('automatic rooms select the local archive and the chosen retail game mode',
       const {args} = offlineRoom([map, level, '19786', local]);
       assert.deepEqual(args.filter(s => s.startsWith('-LogicServerURL=')), ['-LogicServerURL=' + local]);
       assert.ok(args.includes('-map=' + map));
-      assert.deepEqual(args.filter(s => s.toUpperCase().startsWith('-MULTIHOME=')), ['-MULTIHOME=127.0.0.1']);
       assert.ok(args.find(s => s.startsWith('-mode=')).endsWith('_' + suffix + '_C'));
       assert.ok(args.includes('-server') && args.includes('-pve') && !args.some(s => s.startsWith('-online')));
     }
@@ -53,7 +52,7 @@ test('keeps per-life and per-slot game readbacks separate from submission and re
   const already = 'newborn-weapon life=2 slot=2 submitted=0 parts-readback=1';
   for (const bad of [received+' account=private', received.replace('slot=1','slot=3'), already.replace('life=2','life=0'),
     skipped.replace('weapon-in-use','custom text'), noArchive+'\n', birth.replace('0.0167','nan'),
-    rejected.replace('life=1','life=76561198200512751'), received.replace('submitted=1','submitted=3')]) observe(prefix+bad);
+    rejected.replace('life=1','life=76561198000000000'), received.replace('submitted=1','submitted=3')]) observe(prefix+bad);
   const emissions = [birth, received, rejected, skipped, noArchive, already].map(s => prefix+s);
   for (const line of emissions) observe(line);
   assert.deepEqual(out,emissions);

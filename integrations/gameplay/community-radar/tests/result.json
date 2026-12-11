@@ -1,26 +1,15 @@
 {
-  "headerSha256": "AE5D1AF0057DDD6D913F53B7353AA4F7DF8C3477D464DFC668B3A67CE3871EEF",
+  "headerSha256": "EF64CA388779E0420CE6A0903D29CABBCB46A3B657317F3075DDC05844F21A7D",
   "environment": "stateful local HUD fixture",
   "scenarios": {
-    "candidate": {
-      "passed": 96,
-      "failed": 0,
-      "failureNames": []
-    },
     "original": {
-      "passed": 49,
-      "failed": 47,
+      "passed": 23,
+      "failed": 25,
       "failureNames": [
         "FAIL visible_head_empty_native_tables",
         "FAIL project_from_visible_head",
         "FAIL same_target_three_lists_one_node",
         "FAIL stock_released_fallback_returns",
-        "FAIL above_uses_current_signed_height_preserving_other_style",
-        "FAIL same_node_tracks_below_plane",
-        "FAIL crossing_plane_resets_line_on_same_node",
-        "FAIL rolled_pilot_measures_against_helmet_plane",
-        "FAIL reversed_roll_reverses_elevation_without_respawn",
-        "FAIL native_marker_at_other_height_does_not_hide_fallback",
         "FAIL pooled_node_does_not_cover",
         "FAIL stock_listed_in_pool_does_not_cover",
         "FAIL hidden_stock_does_not_cover",
@@ -37,28 +26,17 @@
         "FAIL previous_unmarked_capture_cannot_veto_visible_head",
         "FAIL visible_mark_uses_current_head_projection",
         "FAIL own_visible_mark_without_head",
-        "FAIL own_sight_lock_still_on_radar_after_turn",
-        "FAIL own_sensor_contact_on_radar_outside_player_sight",
-        "FAIL confirmed_shared_spot_without_head_or_camera",
-        "FAIL stock_manual_enemy_ping_without_any_vision_or_sensor_rows",
-        "FAIL manual_radar_tracks_target_while_ping_lives",
-        "FAIL same_enemy_manual_plus_pod_is_one_node",
-        "FAIL manual_ping_survives_pod_timeout",
-        "FAIL static_supply_without_enemy_or_head_uses_original_ammo_brush",
-        "FAIL pooled_native_supply_does_not_hide_ammo_icon",
-        "FAIL supply_reappears_on_reentering_hud_range",
-        "FAIL valid_public_supply_restored",
-        "FAIL local_visible_supply_indicator_without_registry_row",
-        "FAIL same_supply_in_hud_and_registry_drawn_once",
         "FAIL supported_pve_mode",
         "FAIL other_player_death_preserves_owner",
         "FAIL confirmed_respawn_restores",
         "FAIL signal_recovers_before_mode_change",
-        "FAIL hard_pve_mode_resumes",
-        "FAIL live_pve_supply_visible",
-        "FAIL native_radar_signal_restores_one_supply",
-        "FAIL respawn_reattaches_one_supply"
+        "FAIL hard_pve_mode_resumes"
       ]
+    },
+    "candidate": {
+      "passed": 48,
+      "failed": 0,
+      "failureNames": []
     }
   }
 }

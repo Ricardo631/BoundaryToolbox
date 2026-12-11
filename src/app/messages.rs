@@ -43,63 +43,8 @@ impl AppController {
                     self.set_install_progress_detail_text(&detail);
                 }
                 AppMessage::PortRows(rows) => self.update_port_rows(rows),
-                AppMessage::RoomCounts {target, hosted, host, client} => {
-                    self.reading_room_counts = false;
-                    if self.ui.get_page() == 2 && self.current_target.as_ref() == Some(&target)
-                        && self.active_fixed_room == hosted {
-                        self.ui.set_room_host_players(host.map_or(-1, i32::from));
-                        self.ui.set_room_client_players(client.map_or(-1, i32::from));
-                    }
-                }
                 AppMessage::FixedRoomFinished { target, port, action, result } => {
                     self.finish_fixed_room(target, port, action, result);
-                }
-                AppMessage::ServerRows(rows) => {
-                    let count = rows.len();
-                    self.ui.set_servers_loading(false);
-                    self.update_server_rows(rows);
-                    self.ui.set_server_status_text(
-                        format!(
-                            "{}{count}{}",
-                            self.tr(
-                                "服务器列表：已加载 ",
-                                "Server list: loaded ",
-                                "サーバー一覧: "
-                            ),
-                            self.tr(" 个", "", " 件を読み込みました"),
-                        )
-                        .into(),
-                    );
-                    self.append_log(&format!(
-                        "[{}] 已刷新服务器列表：{} 个",
-                        core::now_text(),
-                        count
-                    ));
-                }
-                AppMessage::ServerRowsFailed(error) => {
-                    self.ui.set_servers_loading(false);
-                    self.ui.set_server_status_text(
-                        self.tr(
-                            "服务器列表：刷新失败",
-                            "Server list: refresh failed",
-                            "サーバー一覧: 更新失敗",
-                        )
-                        .into(),
-                    );
-                    self.set_server_rows(vec![server_placeholder_row(
-                        self.tr(
-                            "服务器列表刷新失败",
-                            "Server list refresh failed",
-                            "サーバー一覧の更新に失敗しました",
-                        ),
-                        &error,
-                        self.language(),
-                    )]);
-                    self.append_log(&format!(
-                        "[{}] 服务器列表刷新失败：{}",
-                        core::now_text(),
-                        error
-                    ));
                 }
                 AppMessage::UpdateCheckFinished { result, automatic } => {
                     self.ui.set_update_checking(false);
@@ -117,16 +62,17 @@ impl AppController {
                     } else {
                         self.tr("检查更新", "Check Updates", "更新を確認")
                     };
-                    let needs_update = result.is_newer && result.asset_url.is_some();
-                    if needs_update || result.pr_is_newer {
+                    self.ui.set_update_available(result.is_newer);
+                    self.available_update = result.is_newer.then(|| result.clone());
+                    if result.is_newer {
                         self.show_confirm_dialog(
                             title,
                             &update_dialog_text(&result, self.language()),
-                            self.tr("安装/更新", "Install / Update", "インストール/更新"),
+                            self.tr("下载并安装更新", "Download and install update", "更新をインストール"),
                             self.tr("稍后", "Later", "後で"),
                             PendingDialogAction::DownloadUpdate { result },
                         );
-                    } else {
+                    } else if !automatic {
                         self.show_info_dialog(title, &update_dialog_text(&result, self.language()));
                     }
                 }
@@ -150,6 +96,13 @@ impl AppController {
                         self.tr("检查更新", "Check Updates", "更新を確認")
                     };
                     self.show_error_dialog(title, &error);
+                }
+                AppMessage::UpdatePrepared { stage, tag } => {
+                    let message = match self.ensure_update_idle().and_then(|_| schedule_self_replace_and_restart(&stage)) {
+                        Ok(()) => AppMessage::UpdateRestartScheduled { tag },
+                        Err(e) => { let _ = fs::remove_dir_all(stage); AppMessage::UpdateDownloadFailed(format!("{e:#}")) }
+                    };
+                    let _ = self.tx.send(message);
                 }
                 AppMessage::UpdateRestartScheduled { tag } => {
                     self.ui.set_busy(false);
@@ -287,10 +240,26 @@ impl AppController {
                     ));
                 }
                 AppMessage::SystemCheckFinished(report) => self.apply_system_check_report(report),
-                AppMessage::VntEvent(event) => self.apply_vnt_event(event),
-                AppMessage::FriendRoomEvent(attempt, event) => self.friend_event(attempt, event),
-                AppMessage::PublicListing(id, result) => self.public_listing_result(id, result),
-                AppMessage::PublicRows(target, rows) => self.public_rows_result(target, rows),
+                AppMessage::SteamReady { lobby, local_ip, host_ip, endpoint } => {
+                    self.ui.set_steam_id(lobby.into());
+                    self.ui.set_steam_status(format!("Steam TUN 已就绪 · 本机 {local_ip} · 房主 {host_ip} · 游戏连接 {endpoint}").into());
+                }
+                AppMessage::SteamJoinRequested(id, source) => self.steam_join_requested(id,&source),
+                AppMessage::SteamNotice(text) => self.ui.set_steam_status(text.into()),
+                AppMessage::SteamFriends(labels) => {
+                    if labels.is_empty() {self.ui.set_steam_status("Steam 没有返回可邀请的好友；仍可复制 Lobby ID".into());}
+                    self.ui.set_steam_friends(ModelRc::new(VecModel::from(labels.into_iter().map(SharedString::from).collect::<Vec<_>>())));
+                }
+                AppMessage::SteamEnded(status) => {
+                    self.steam.take();
+                    self.ui.set_steam_id("".into());
+                    self.ui.set_steam_active(false);
+                    self.ui.set_steam_host(false);
+                    self.ui.set_steam_friends(ModelRc::default());
+                    self.append_log(&status);
+                    self.ui.set_steam_status(status.into());
+                    self.start_steam_listener();
+                }
                 AppMessage::ActionFinished {
                     title,
                     status,
@@ -455,42 +424,6 @@ impl AppController {
     }
 
     /// 将成功返回的服务器数据转换为 ListView 行。
-    pub(super) fn update_server_rows(&mut self, servers: Vec<RemoteServer>) {
-        if servers.is_empty() {
-            self.set_server_rows(vec![server_placeholder_row(
-                self.tr("暂无服务器", "No servers yet", "サーバーはありません"),
-                self.tr(
-                    "接口返回了空列表",
-                    "The API returned an empty list",
-                    "API は空のリストを返しました",
-                ),
-                self.language(),
-            )]);
-            return;
-        }
-
-        let language = self.language();
-        let rows = servers
-            .into_iter()
-            .map(|server| server_to_row(server, language))
-            .collect::<Vec<_>>();
-        self.set_server_rows(rows);
-    }
-
-    /// 在不替换模型对象的前提下同步服务器模型。
-    pub(super) fn set_server_rows(&mut self, rows: Vec<ServerRow>) {
-        while self.server_model.row_count() > rows.len() {
-            let _ = self.server_model.remove(self.server_model.row_count() - 1);
-        }
-        for (index, row) in rows.into_iter().enumerate() {
-            if index < self.server_model.row_count() {
-                self.server_model.set_row_data(index, row);
-            } else {
-                self.server_model.push(row);
-            }
-        }
-    }
-
     /// 将 core 的端口诊断结果映射为 Slint 行。
     pub(super) fn update_port_rows(&mut self, rows: Vec<CorePortStatusRow>) {
         let language = self.language();

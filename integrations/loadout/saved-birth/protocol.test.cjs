@@ -13,7 +13,7 @@ async function main(appDir) {
     const dependency = name => require(require.resolve(name,{paths:[appDir,location.source]}));
     const {LoadoutStore} = require(path.join(appDir,'game/loadoutStore.js'));
     const store = new LoadoutStore(), profiles = new Map();
-    const a='76561198077762513', b='76561198253731653', role='PEACE', dmr='PEACE_GSW-DMR', akm='PEACE_RU-AKM';
+    const a='76561198000005420', b='76561198000005421', role='PEACE', dmr='PEACE_GSW-DMR', akm='PEACE_RU-AKM';
     for (const [id,gun] of [[a,dmr],[b,akm]]) profiles.set(id,{playerId:id,roles:{PEACE:{primaryWeapon:gun,secondaryWeapon:'None'}}});
     store.load = id => profiles.get(id) || null;
     store._playerPath = store.save = () => {throw Error('Synthetic room must not touch any player file');};

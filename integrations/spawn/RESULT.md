@@ -11,7 +11,6 @@
 1. 在专服完成玩家身份验证后，从认证结果取得 SteamID64，给此连接分配 UUID，构造 `Member`、`Consumer` 并调用 `RoomHttp::Admit`。每个连接持有自己的消费对象。房间凭据由专服配置提供。
 2. 在服务器批准玩家本次角色及武器、准备创建 Pawn 库存时，调用 `Consumer::Begin(life, pawnGeneration, selection)`。首生从 1 开始，每次实际重生递增。宿主用自己的 Pawn 代次或标识将异步回包与当前实例对应。在后台线程调用 `RoomHttp::Prepare`。
 3. 回游戏线程后，从仍在场的连接取得当前 Pawn，调用 `AcceptAtInventorySpawn`，传入这次角色与枪型的基础 `FPBRoleNetworkConfig`、宿主的普通 FName 构造器及建立未发布库存的方法。以宿主已有的类选择和基础配置为准。函数保留角色外观与已批准武器类，按 1 至 10 号槽写入部件、部件皮肤、特殊准星、部件涂装、枪饰。六个角色槽与左右挂载、近战、移动字段一起传给正常库存创建流程。明确卸空的枪和挂载进入 `None`，前一命的槽位不继承到下一命。
-4. `BeginBatch` 是接入方提供的普通库存创建函数。它按传入角色配置为本玩家建立尚未公开的枪械与挂载，返回的批次提供 `PrimaryWeapon`、`SecondaryWeapon`、`StageAppearance` 和 `Publish`。这四个函数是本组件对宿主的要求。宿主通过自己的普通外观数据表和材质接口把 `StageAppearance` 收到的整枪皮肤、涂装和额外挂饰应用到相应实例，保留未发布状态。填装函数随后对存在的两把枪各调用一次 `APBWeapon::InitWeapon(config, false)`。最后由 `Publish` 一次完成原生装备发布和同步。解析或外观准备失败时，批次由原创建流程回收，保留同命重试机会。同版 InitWeapon 声明 · 同版武器配置 · 同版角色配置
 5. 离房时在游戏线程先调用 `Consumer::Leave`，随后在后台调用 `RoomHttp::Leave`。异步持有宿主的弱连接引用，回包投递时重新检查有效性。
 
 ## 已运行验证
@@ -24,7 +23,6 @@
 
 ```powershell
 .\verify.ps1
-node .\verify-http.cjs 'C:\BrtWork\SteamLibrary\steamapps\common\Boundary\ProjectBoundary\Binaries\Win64\BoundaryMetaServer-main'
 ```
 
 房主可在其 BRT 档案目录的 `spawn-rooms.local.json` 注册本机专服。JSON 对象的每个键是房间名，值为该房间独立生成的 32 字节随机密钥的小写十六进制编码。将同一个房间凭据和本机 HTTP 端口配置给受信任的专服。工具箱仅向受管档案进程传入配置。初始选角入口与出生入口都使用该房间中同一条由专服认证的连接。

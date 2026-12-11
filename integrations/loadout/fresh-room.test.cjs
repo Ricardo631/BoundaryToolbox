@@ -8,7 +8,7 @@ const { managed } = require('./fixture-kit.cjs');
 const { createRoomSpawnClient } = require('./room-spawn-client.cjs');
 const roles = ['PEACE','PROBE','FIXER','SNIPER','FORT','SPIKE'];
 const columns = ['PrimaryWeapon','SecondWeapon','LeftPylon','RightPylon','MeleeWeapon','MobilityModule'];
-const owner = '76561198140196979', other = '76561197984903891';
+const owner = '76561198000008741', other = '76561198000008742';
 
 test('已登录本机房主没改过军械库时可选六名原厂干员并按生命取得配件，固定房和坏档仍拒绝', {
     skip: !process.env.BRT_QA_ARCHIVE_SOURCE, timeout:60000

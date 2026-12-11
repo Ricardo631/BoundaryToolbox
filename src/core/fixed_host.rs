@@ -6,7 +6,6 @@ use std::io::{ErrorKind, Read, Seek, SeekFrom, Write};
 use std::os::windows::fs::MetadataExt;
 use std::path::{Path, PathBuf};
 use std::process::Stdio;
-use std::sync::atomic::{AtomicU8, Ordering};
 use std::thread;
 use std::time::{Duration, Instant};
 
@@ -24,22 +23,6 @@ const STATE: &str = "orbital-host.json";
 const PVP_MODE: &str =
     "[SERVER] Mode: /Game/Online/GameMode/PBGameMode_Rush_BP.PBGameMode_Rush_BP_C";
 const DEADLINE: Duration = Duration::from_secs(90);
-pub(crate) mod player_count;
-pub(crate) mod party_room;
-
-#[derive(Default)]
-pub(crate) struct StartAttempt(AtomicU8);
-
-impl StartAttempt {
-    // 启动完成与取消争用同一次决定。复用已有房间时不会取得其进程所有权。
-    pub(crate) fn cancel(&self) -> bool {
-        self.0.compare_exchange(0, 1, Ordering::AcqRel, Ordering::Acquire).is_ok()
-    }
-    fn cancelled(&self) -> bool { self.0.load(Ordering::Acquire) == 1 }
-    fn accept_ready(&self) -> bool {
-        self.0.compare_exchange(0, 2, Ordering::AcqRel, Ordering::Acquire).is_ok()
-    }
-}
 
 #[derive(Serialize, Deserialize)]
 struct Owner {
@@ -47,15 +30,11 @@ struct Owner {
     token: String,
 }
 
-pub(crate) fn valid_room_port(port: u16) -> bool {
-    port >= 1024 && ![6969, 8000, 9000, 9001].contains(&port)
-}
-
 fn room_path(target: &Path, port: u16) -> Result<PathBuf> {
     validate_win64_path(target)?;
     ensure!(
-        valid_room_port(port),
-        "请选择 1024 至 65535 之间空闲的游戏端口，6969、8000、9000、9001 供档案服务使用"
+        port >= 1024 && ![6969, 8000, 9000].contains(&port),
+        "请选择 1024 至 65535 之间空闲的游戏端口，6969、8000、9000 供档案服务使用"
     );
     let legacy = target.join(format!("BoundaryOrbital-PvP-{port}"));
     Ok(if legacy.try_exists()? { legacy } else { target.join(format!("BRT-PvP-{port}")) })
@@ -162,30 +141,6 @@ fn game_has_port(target: &Path, wrapper_pid: u32, port: u16) -> Result<bool> {
     }))
 }
 
-/// 固定本次开房的进程对象，并在转发前确认该端口仍只属于这个专服。
-pub(crate) fn pin_game_port(target:&Path,port:u16)->Result<std::sync::Arc<dyn Fn()->bool+Send+Sync>> {
-    pin_in_dirs(target, port, &[room_path(target,port)?, coop_path(target,port)])
-}
-fn pin_in_dirs(target:&Path,port:u16,dirs:&[PathBuf])->Result<std::sync::Arc<dyn Fn()->bool+Send+Sync>> {
-    use std::os::windows::io::{OwnedHandle,FromRawHandle,AsRawHandle};
-    use windows::Win32::{Foundation::{HANDLE,WAIT_TIMEOUT},System::Threading::{OpenProcess,PROCESS_SYNCHRONIZE,WaitForSingleObject}};
-    let pin=|pid| -> Result<OwnedHandle> { let h=unsafe{OpenProcess(PROCESS_SYNCHRONIZE,false,pid)?};Ok(unsafe{OwnedHandle::from_raw_handle(h.0)}) };
-    for dir in dirs {
-        let Some(owner)=saved_owner(&dir)? else {continue};
-        let pids=udp_owners(port)?;
-        let Some(pid)=pids.iter().copied().next().filter(|id|*id!=0 && pids.len()==1) else {continue};
-        let game=pin(pid)?;let launcher=pin(owner.pid)?;
-        if !is_owner(&owner,target,&dir) || !game_has_port(target,owner.pid,port)? {continue;}
-        let check=move || {
-            let alive=|p:&OwnedHandle| unsafe{WaitForSingleObject(HANDLE(p.as_raw_handle()),0)==WAIT_TIMEOUT};
-            alive(&game) && alive(&launcher) && udp_owners(port).is_ok_and(|set|set.len()==1 && set.contains(&pid))
-        };
-        ensure!(check(),"专服已不再独占该端口");
-        return Ok(std::sync::Arc::new(check));
-    }
-    bail!("房间没有持有该游戏端口")
-}
-
 fn configure(room: &Path, port: u16) -> Result<()> {
     let path = room.join("serverconfig.json");
     let config = serde_json::json!({"map":"Warehouse", "mode":"pvp", "serverName":"BRT", "serverRegion":"LOCAL", "offline":true, "port":port, "externalPort":port});
@@ -254,26 +209,15 @@ fn startup_log(room: &Path, baseline: &HashMap<PathBuf, u64>, map: &str, mode_li
 }
 
 pub(crate) fn start(target: &Path, port: u16) -> Result<()> {
-    start_room(target, port, false, &StartAttempt::default()).map(|_| ())
+    start_room(target, port, false)
 }
 
 pub(crate) fn start_pve(target: &Path, port: u16) -> Result<()> {
-    start_room(target, port, true, &StartAttempt::default()).map(|_| ())
+    start_room(target, port, true)
 }
 
 fn coop_path(target: &Path, port: u16) -> PathBuf {
     target.join(format!("BRT-Coop-{port}"))
-}
-
-/// 分享或加入自己的房间前，核对本次安装的专服仍拥有游戏端口。
-pub(crate) fn owned_room_listening(target: &Path, port: u16) -> Result<bool> {
-    for dir in [room_path(target, port)?, coop_path(target, port)] {
-        if let Some(owner) = saved_owner(&dir)?
-            && is_owner(&owner, target, &dir) && game_has_port(target, owner.pid, port)? {
-            return Ok(true);
-        }
-    }
-    Ok(false)
 }
 
 fn write_room_value(path: &Path, value: &serde_json::Value) -> Result<()> {
@@ -311,8 +255,30 @@ fn coop_config(target: &Path, room: &Path, port: u16) -> Result<(String, String,
     Ok((map, format!("[SERVER] Mode: /Game/Online/GameMode/{bp}.{bp}_C"), turn))
 }
 
-pub(crate) fn start_room(target: &Path, port: u16, coop: bool, attempt: &StartAttempt) -> Result<bool> {
-    if attempt.cancelled() { return Ok(false); }
+fn start_room(target: &Path, port: u16, coop: bool) -> Result<()> {
+    start_or_reuse(target, port, coop, true).map(|_| ())
+}
+
+pub(crate) fn start_for_steam(target: &Path, port: u16, coop: bool, tun: std::net::Ipv4Addr) -> Result<String> {
+    let token = start_or_reuse(target, port, coop, false)?;
+    // Only advertise a Steam room if its real game socket accepts the tunnel address.
+    let reachable = (|| -> Result<bool> {
+        let sockets = get_sockets_info(AddressFamilyFlags::IPV4, ProtocolFlags::UDP)?;
+        Ok(sockets.iter().any(|s| matches!(&s.protocol_socket_info,
+            ProtocolSocketInfo::Udp(u) if u.local_port == port &&
+            (u.local_addr == std::net::IpAddr::V4(std::net::Ipv4Addr::UNSPECIFIED) || u.local_addr == std::net::IpAddr::V4(tun)))))
+    })();
+    match reachable {
+        Ok(true) => Ok(token),
+        result => {
+            stop_for_steam(target, port, coop, &token)?;
+            result?;
+            bail!("专服 UDP {port} 没有监听通配 IPv4 或房主 TUN 地址 {tun}");
+        }
+    }
+}
+
+fn start_or_reuse(target: &Path, port: u16, coop: bool, reuse: bool) -> Result<String> {
     let room = room_path(target, port)?;
     let room = if coop { coop_path(target, port) } else { room };
     ensure!(
@@ -325,14 +291,14 @@ pub(crate) fn start_room(target: &Path, port: u16, coop: bool, attempt: &StartAt
         Err(e) => return Err(e).context("创建固定服房间目录失败"),
     }
     let _lock = room_lock(&room)?;
-    if attempt.cancelled() { return Ok(false); }
     if let Some(owner) = saved_owner(&room)? {
         if is_owner(&owner, target, &room) {
+            ensure!(reuse, "此专服已在运行；请先停止房间");
             ensure!(
                 game_has_port(target, owner.pid, port)?,
                 "此房间进程仍在切图，请稍后重试"
             );
-            return Ok(attempt.accept_ready());
+            return Ok(owner.token);
         }
         fs::remove_file(room.join(STATE))?;
     }
@@ -346,14 +312,7 @@ pub(crate) fn start_room(target: &Path, port: u16, coop: bool, attempt: &StartAt
         configure(&room, port)?;
         ("Warehouse".to_owned(), PVP_MODE.to_owned(), 0)
     };
-    launch_configured(target, port, attempt, &room, &map, &mode, coop.then_some(turn))
-}
-
-// 调用者已持有该工作目录的房间锁；启动日志必须出自这次启动。
-fn launch_configured(target: &Path, port: u16, attempt: &StartAttempt, room: &Path,
-    map: &str, mode: &str, rotation: Option<u64>) -> Result<bool> {
-    let baseline = log_ends(room)?;
-    if attempt.cancelled() { return Ok(false); }
+    let baseline = log_ends(&room)?;
     let token = Uuid::new_v4().simple().to_string();
     // 游戏按启动工作目录查找相对资源，房间必须与原 ServerLauncher 同级。
     let mut child = hidden_command(target.join(WRAPPER))
@@ -370,22 +329,20 @@ fn launch_configured(target: &Path, port: u16, attempt: &StartAttempt, room: &Pa
         token,
     };
     let state = room.join(STATE);
-    let result = (|| -> Result<bool> {
+    let result = (|| -> Result<()> {
         let mut proof = File::create_new(&state)?;
         proof.write_all(&serde_json::to_vec(&owner)?)?;
         proof.sync_all()?;
         let started = Instant::now();
         while started.elapsed() < DEADLINE {
-            if attempt.cancelled() { return Ok(false); }
             if let Some(status) = child.try_wait()? {
                 bail!("固定服启动器已退出，退出码 {status}");
             }
             if startup_log(&room, &baseline, &map, &mode)? && game_has_port(target, owner.pid, port)? {
-                if !attempt.accept_ready() { return Ok(false); }
-                if let Some(turn) = rotation {
+                if coop {
                     write_room_value(&room.join("rotation.json"), &serde_json::json!(turn + 1))?;
                 }
-                return Ok(true);
+                return Ok(());
             }
             thread::sleep(Duration::from_millis(500));
         }
@@ -394,7 +351,7 @@ fn launch_configured(target: &Path, port: u16, attempt: &StartAttempt, room: &Pa
             room.join("logs").display()
         );
     })();
-    if !matches!(result, Ok(true)) {
+    if result.is_err() {
         if child.try_wait()?.is_none() {
             kill_pids(&[child.id()])?;
             child.wait()?;
@@ -403,17 +360,22 @@ fn launch_configured(target: &Path, port: u16, attempt: &StartAttempt, room: &Pa
             fs::remove_file(state)?;
         }
     }
-    result
+    result.map(|_| owner.token)
 }
 
 pub(crate) fn stop(target: &Path, port: u16) -> Result<bool> {
     let room = room_path(target, port)?;
-    let pvp = stop_room(target, &room)?;
-    let coop = stop_room(target, &coop_path(target, port))?;
+    let pvp = stop_room(target, &room, None)?;
+    let coop = stop_room(target, &coop_path(target, port), None)?;
     Ok(pvp || coop)
 }
 
-fn stop_room(target: &Path, room: &Path) -> Result<bool> {
+pub(crate) fn stop_for_steam(target: &Path, port: u16, coop: bool, token: &str) -> Result<bool> {
+    let room = if coop { coop_path(target, port) } else { room_path(target, port)? };
+    stop_room(target, &room, Some(token))
+}
+
+fn stop_room(target: &Path, room: &Path, token: Option<&str>) -> Result<bool> {
     if !room.try_exists()? {
         return Ok(false);
     }
@@ -421,6 +383,7 @@ fn stop_room(target: &Path, room: &Path) -> Result<bool> {
     let Some(owner) = saved_owner(&room)? else {
         return Ok(false);
     };
+    if token.is_some_and(|t| t != owner.token) { return Ok(false); }
     let ours = is_owner(&owner, target, &room);
     if ours {
         kill_pids(&[owner.pid])?;
@@ -432,45 +395,6 @@ fn stop_room(target: &Path, room: &Path) -> Result<bool> {
 #[cfg(test)]
 mod tests {
     use super::*;
-
-    #[test]
-    fn cancellation_never_adopts_or_stops_an_existing_room() {
-        let cancelled = StartAttempt::default();
-        assert!(cancelled.cancel());
-        assert!(!cancelled.accept_ready() && !cancelled.cancel());
-        let ready = StartAttempt::default();
-        assert!(ready.accept_ready());
-        assert!(!ready.cancel());
-    }
-
-    #[test]
-    #[ignore = "使用真实社区启动器验证建房取消、清理和同端口重试"]
-    fn installed_cancel_and_retry_same_port() -> Result<()> {
-        let target = PathBuf::from(std::env::var_os("BOUNDARY_QA_WIN64").context("Missing BOUNDARY_QA_WIN64")?);
-        let port: u16 = std::env::var("BOUNDARY_QA_PORT")?.parse()?;
-        let dir = room_path(&target, port)?;
-        ensure!(!dir.try_exists()? && udp_owners(port)?.is_empty(), "Test room must be unused");
-        let attempt = std::sync::Arc::new(StartAttempt::default());
-        let worker = {
-            let token = attempt.clone();
-            let target = target.clone();
-            thread::spawn(move || start_room(&target, port, false, &token))
-        };
-        let until = Instant::now() + Duration::from_secs(8);
-        while !dir.join(STATE).is_file() && Instant::now() < until && !worker.is_finished() {
-            thread::sleep(Duration::from_millis(15));
-        }
-        let spawned = dir.join(STATE).is_file();
-        let cancelled = attempt.cancel();
-        let result = worker.join().expect("room worker panicked")?;
-        ensure!(spawned && cancelled && !result, "Did not cancel a spawned room");
-        ensure!(!dir.join(STATE).exists() && udp_owners(port)?.is_empty(), "Cancellation left ownership or listener");
-        start(&target, port)?;
-        let listening = saved_owner(&dir)?.is_some_and(|owner| game_has_port(&target, owner.pid, port).unwrap_or(false));
-        let stopped = stop(&target, port)?;
-        ensure!(listening && stopped && udp_owners(port)?.is_empty(), "Retry or stop failed");
-        Ok(())
-    }
 
     #[test]
     fn readiness_requires_fresh_matching_native_messages() -> Result<()> {
@@ -539,11 +463,7 @@ mod tests {
             "Test room already in use"
         );
         start(&target, port)?;
-        let mut retained=None;
         let check = (|| -> Result<()> {
-            ensure!(owned_room_listening(&target, port)?, "Open room cannot be shared or joined");
-            let pinned=pin_game_port(&target,port)?;
-            ensure!(pinned(),"新授权未绑定到本房专服");
             let owner = saved_owner(&room)?.context("Missing ownership record")?;
             ensure!(
                 is_owner(&owner, &target, &room) && game_has_port(&target, owner.pid, port)?,
@@ -554,17 +474,12 @@ mod tests {
                 saved_owner(&room)?.unwrap().pid == owner.pid,
                 "Second start changed the server PID"
             );
-            retained=Some(pinned);
             Ok(())
         })();
         let stopped = stop(&target, port)?;
         check?;
-        ensure!(!owned_room_listening(&target, port)?, "Closed room still accepts invitations");
         ensure!(stopped && !stop(&target, port)?, "Stop was not idempotent");
         ensure!(udp_owners(port)?.is_empty(), "Game still owns the UDP port");
-        let replacement=std::net::UdpSocket::bind((std::net::Ipv4Addr::LOCALHOST,port))?;
-        ensure!(!retained.context("缺少已验证授权")?(),"同号端口重新占用后，旧授权仍然有效");
-        drop(replacement);
         Ok(())
     }
 }

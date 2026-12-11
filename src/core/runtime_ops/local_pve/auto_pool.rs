@@ -19,13 +19,20 @@ struct Prepare {
     nonce: String,
     request_id: String,
     mode: String,
-    map: Option<String>,
     client_port: u16,
     rpc_port: u16,
+    #[serde(default)]
+    members: Option<Vec<String>>,
+    #[serde(default)]
+    map: Option<String>,
+    #[serde(default)]
+    game_port: Option<u16>,
 }
 
 impl Prepare {
+    fn shared(&self) -> bool {self.op=="shared-prepare"}
     fn difficulty(&self) -> Result<usize> {
+        if self.shared() && matches!(self.mode.as_str(),"Purge"|"Rush"|"CapFlag"|"Conquest") {return Ok(0);}
         ["Rush_PVE_Easy", "Rush_PVE_Normal", "Rush_PVE_Hard"]
             .iter()
             .position(|&m| m == self.mode)
@@ -89,11 +96,11 @@ impl Active {
             Duration::ZERO,
         )?;
         ensure!(
-            self.cfg == Selection::read_from(&self.plan.dir().join("serverconfig.json"))?,
+            self.cfg == Selection::read_shared(&self.plan.dir().join("serverconfig.json"),self.cfg.mode=="pvp")?,
             "房间配置已改变"
         );
         ensure!(
-            Room::socket_owner(self.cfg.port)? == Some(self.room.game.id),
+            Room::socket_owner_binding(self.cfg.port,self.spawn_proof.as_ref().is_some_and(|p|p["members"].is_array()))? == Some(self.room.game.id),
             "房间端口已换代"
         );
         Ok(())
@@ -101,7 +108,7 @@ impl Active {
 }
 
 fn start_room(files: &LaunchFiles, plan: local_pve::Plan, cancel: &AtomicBool, grant: Option<spawn_room::Grant>) -> Result<Active> {
-    let cfg = Selection::read_from(&plan.dir().join("serverconfig.json"))?;
+    let cfg = Selection::read_shared(&plan.dir().join("serverconfig.json"),grant.as_ref().is_some_and(|g| g.proof()["members"].is_array()))?;
     ensure!(cfg.port == plan.port(), "房间端口不符");
     let mut job = None;
     let mut pins = None;
@@ -236,7 +243,7 @@ impl Pool {
     }
 
     fn publish(&mut self, choice: Option<&Choice>) -> Result<()> {
-        let mut value = json!({"v":1,"autoPool":true,"nextMatch":1,"mode":"pve","offline":true,"runId":self.slot.run,
+        let mut value = json!({"v":1,"autoPool":true,"mode":"pve","offline":true,"runId":self.slot.run,
             "expiresAt":now_ms()?+TTL_MS,"controlIpc":self.adv});
         let owner = (self.spawn_owner)();
         let eligible = |room: &Active| owner.is_some() && room.spawn_proof.as_ref()
@@ -255,6 +262,7 @@ impl Pool {
             room.check()?;
             if eligible(room) { value["spawnChoice"] = json!(c.request.request_id); }
             let cfg = &room.cfg;
+            if c.request.shared(){value["mode"]=json!("shared");}
             value.as_object_mut().unwrap().extend(json!({"choiceId":c.request.request_id,
                 "difficulty":cfg.difficulty(),"map":cfg.map(),"port":cfg.port,"gameClass":cfg.class()?,
                 "joinIpc":bridge.advertisement()?}).as_object().unwrap().clone());
@@ -278,7 +286,7 @@ impl Pool {
         let idx = request.difficulty()?;
         ensure!(
             request.v == 1
-                && request.op == "prepare"
+                && (request.shared() && request.members.is_some() || request.op == "prepare" && request.members.is_none() && request.game_port.is_none() && request.map.is_none())
                 && request.run_id == self.slot.run
                 && request.nonce == self.adv["nonce"]
                 && id.get_version_num() == 4
@@ -294,27 +302,31 @@ impl Pool {
             "此选择已处理"
         );
         let files = files.clone();
-        let turn = match &request.map {
-            Some(map) => local_pve::auto_room::selected_slot(&files, &request.mode, map)?,
-            None => self.turns[idx],
-        };
         // 只有同一大厅的合法新选择才替换已交接的房间。
+        ensure!(!request.shared() || self.playing.is_none(), "已有房间占用");
         if let Some((previous, _)) = self.playing.take() {
             previous.retire()?;
         }
         let mode = request.mode.clone();
         let grant = (self.spawn_owner)().zip(self.spawn_signer.as_ref())
             .map(|(owner, signer)| spawn_room::Grant::issue(id, owner, &self.slot.run, signer)).transpose()?;
-        let selected = request.map.clone();
+        let shared = request.shared();
+        let grant = if shared {
+            Some(grant.context("缺少托管房主登录")?.restrict(&self.slot.run,id,
+                self.spawn_signer.as_ref().context("缺少房间签名")?, request.members.clone().context("缺少匹配成员")?)?)
+        } else { grant };
+        let map = request.map.clone();
+        let game_port = request.game_port;
+        let turn = self.turns[idx];
         let cancel = Arc::new(AtomicBool::new(false));
         let guard = cancel.clone();
         let worker = thread::Builder::new()
             .name("pve-room-start".into())
             .spawn(move || {
-                let (files, plan) = stage(&files, &mode, turn)?;
-                let active = start_room(&files, plan, &guard, grant)?;
-                ensure!(selected.as_ref().is_none_or(|map| map == active.cfg.map()), "准备期间所选地图已变化");
-                Ok(active)
+                let (files, plan) = if shared {
+                    local_pve::auto_room::stage_options(&files, &mode, turn, game_port, map.as_deref(), true)?
+                } else { stage(&files, &mode, turn)? };
+                start_room(&files, plan, &guard, grant)
             })?;
         Ok(Some(Choice {
             request,
@@ -355,6 +367,7 @@ impl Pool {
                 && proof["owner"].as_str() == (self.spawn_owner)().as_deref() {
                 prepared["spawn"] = proof.clone();
             }
+            if c.request.shared() {ensure!(prepared["spawn"]["members"].is_array(), "共享房间签名缺失");prepared["gamePort"]=json!(room.cfg.port);}
             c.ready = Some((room, bridge));
             self.publish(Some(c))?;
             let msg = format!("{prepared}\n");
@@ -367,6 +380,7 @@ impl Pool {
         let Some((room, bridge)) = &mut c.ready else {
             return Ok(false);
         };
+        if c.request.shared() { return Ok(false); }
         let result = bridge.dispatch(
             &self.slot.run,
             &self.pipe,
@@ -470,9 +484,9 @@ impl Pool {
             }
             if Instant::now() >= renewal {
                 ensure!(verify()? == Some(self.profile.process.id), "档案部署已切换");
-                if let Some(c) = &choice {
-                    if c.ready.as_ref().is_some_and(|(r, _)| r.check().is_err())
-                        || c.request
+                if let Some(c) = &mut choice {
+                    if c.request.shared() && c.ready.as_mut().is_some_and(|(r,_)| r.round.ended()) || c.ready.as_ref().is_some_and(|(r, _)| r.check().is_err())
+                        || !(c.request.shared() && c.ready.is_some()) && c.request
                             .verify_rpc(child.id(), self.profile.process.id)
                             .is_err()
                     {

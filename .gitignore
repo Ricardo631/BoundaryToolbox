@@ -8,10 +8,3 @@
 /payload
 /wintun.dll
 /Deprecated/
-
-/integrations/profile-runtime/release-084-code.json.gz
-.workflow/
-.env
-.env.*
-*.dmp
-*.sav

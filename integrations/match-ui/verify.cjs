@@ -7,7 +7,7 @@ const { createHash } = require("node:crypto");
 const { execFileSync } = require("node:child_process");
 
 const meta = path.resolve(process.argv[2] ||
-  "C:/BrtWork/SteamLibrary/steamapps/common/Boundary/ProjectBoundary/Binaries/Win64/BoundaryMetaServer-main");
+  "fixtures/external/Binaries/Win64/BoundaryMetaServer-main");
 const archiveLog = process.argv[3] && path.resolve(process.argv[3]);
 const area = fs.realpathSync(__dirname);
 const patch = path.join(area, "role-read-case.patch");

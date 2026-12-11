@@ -34,9 +34,7 @@ impl InstallerCore {
         }
 
         if let Some(report) = offline_config_report(&roots) {
-            self.log(format!(
-                "Steam 配置中存在离线标记，但不阻止启动：{report}"
-            ));
+            self.log(format!("Steam 配置中存在离线标记，但不阻止启动：{report}"));
         }
 
         let pids = processes
@@ -186,9 +184,134 @@ fn vdf_string_flag_equals(content: &str, key: &str, value: &str) -> bool {
         .unwrap_or(false)
 }
 
+/// 只返回活动账号在活动 Steam 安装中的本机缓存名，绝不参与登录或远端查名。
+#[allow(dead_code)]
+pub(crate) fn active_persona_name(steam_id: &str) -> Option<String> {
+    use super::local_profile::legacy_client::active_owner;
+    if active_owner().as_deref() != Some(steam_id) {
+        return None;
+    }
+    let mut roots = HashSet::new();
+    for process in collect_steam_processes() {
+        roots.insert(process.exe?.canonicalize().ok()?.parent()?.to_owned());
+    }
+    if roots.len() != 1 {
+        return None;
+    }
+    let text = fs::read_to_string(roots.into_iter().next()?.join("config/loginusers.vdf")).ok()?;
+    let name = cached_persona(&text, steam_id)?;
+    (active_owner().as_deref() == Some(steam_id)).then_some(name)
+}
+
+fn cached_persona(text: &str, id: &str) -> Option<String> {
+    if text.len() > 4 * 1024 * 1024 || id.len() != 17 || !id.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    enum Item {
+        Str(String),
+        Open,
+        Close,
+    }
+    let mut chars = text.trim_start_matches('\u{feff}').chars().peekable();
+    let mut next = || -> Result<Option<Item>, ()> {
+        while let Some(c) = chars.next() {
+            match c {
+                c if c.is_whitespace() => continue,
+                '/' if chars.next() == Some('/') => {
+                    for x in chars.by_ref() {
+                        if x == '\n' {
+                            break;
+                        }
+                    }
+                }
+                '{' => return Ok(Some(Item::Open)),
+                '}' => return Ok(Some(Item::Close)),
+                '"' => {
+                    let mut value = String::new();
+                    loop {
+                        match chars.next().ok_or(())? {
+                            '"' => break,
+                            '\\' => match chars.next().ok_or(())? {
+                                c @ ('"' | '\\') => value.push(c),
+                                'n' => value.push('\n'),
+                                'r' => value.push('\r'),
+                                't' => value.push('\t'),
+                                c => {
+                                    value.push('\\');
+                                    value.push(c);
+                                }
+                            },
+                            c => value.push(c),
+                        }
+                    }
+                    return Ok(Some(Item::Str(value)));
+                }
+                _ => return Err(()),
+            }
+        }
+        Ok(None)
+    };
+    let mut scope = Vec::<String>::new();
+    let (mut users, mut matched, mut found) = (false, false, None);
+    while let Some(token) = next().ok()? {
+        let key = match token {
+            Item::Close => {
+                scope.pop()?;
+                continue;
+            }
+            Item::Str(s) => s,
+            _ => return None,
+        };
+        let users_key = scope.is_empty() && key.eq_ignore_ascii_case("users");
+        let selected = scope.len() == 1 && scope[0].eq_ignore_ascii_case("users") && key == id;
+        let persona = scope.len() == 2
+            && scope[0].eq_ignore_ascii_case("users")
+            && scope[1] == id
+            && key.eq_ignore_ascii_case("PersonaName");
+        match next().ok()?? {
+            Item::Open if !persona && scope.len() < 32 => {
+                if users_key && std::mem::replace(&mut users, true)
+                    || selected && std::mem::replace(&mut matched, true)
+                {
+                    return None;
+                }
+                scope.push(key);
+            }
+            Item::Str(s) if !users_key && !selected => {
+                if persona
+                    && (s.trim().is_empty()
+                        || s.chars().any(char::is_control)
+                        || found.replace(s).is_some())
+                {
+                    return None;
+                }
+            }
+            _ => return None,
+        }
+    }
+    scope.is_empty().then_some(found).flatten()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn persona_requires_exact_unique_branch_and_valid_text() {
+        let id = "76561197960265729";
+        let fixture = r#""users" { "76561197960265730" { "PersonaName" "wrong" "MostRecent" "1" }
+            "76561197960265729" { "AccountName" "private" "PersonaName" "小\"MiX\\猫" } }"#;
+        assert_eq!(cached_persona(fixture, id).as_deref(), Some("小\"MiX\\猫"));
+        assert!(cached_persona(fixture, "76561197960265731").is_none());
+        for bad in [
+            format!("{fixture}{fixture}"),
+            fixture.replace("AccountName", "PersonaName"),
+            fixture.trim_end_matches('}').to_string(),
+            fixture.replace("76561197960265730", id),
+        ] {
+            assert!(cached_persona(&bad, id).is_none());
+        }
+    }
 
     #[test]
     fn detects_wants_offline_mode() {

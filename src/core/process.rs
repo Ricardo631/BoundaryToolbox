@@ -429,8 +429,8 @@ mod tests {
     #[test]
     fn path_text_match_key_strips_windows_extended_prefix() {
         assert_eq!(
-            path_text_match_key(r#"\\?\C:\BrtWork\SteamLibrary\steamapps\common\Boundary"#),
-            r#"c:\brtwork\steamlibrary\steamapps\common\boundary"#
+            path_text_match_key(r#"\\?\D:\SteamLibrary\steamapps\common\Boundary"#),
+            r#"d:\steamlibrary\steamapps\common\boundary"#
         );
         assert_eq!(
             path_text_match_key(r#"\\?\UNC\server\share\Boundary"#),

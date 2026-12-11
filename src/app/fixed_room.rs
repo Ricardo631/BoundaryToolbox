@@ -12,17 +12,16 @@ pub(super) enum RoomOutcome {
     Open,
     Closed,
     AlreadyClosed,
-    Cancelled,
 }
 
-fn room_port(text: &str) -> Option<u16> {
+pub(super) fn room_port(text: &str) -> Option<u16> {
     let text = text.trim();
     if !text.bytes().all(|b| b.is_ascii_digit()) {
         return None;
     }
     text.parse::<u16>()
         .ok()
-        .filter(|port| core::fixed_host::valid_room_port(*port))
+        .filter(|port| *port >= 1024 && ![6969, 8000, 9000].contains(port))
 }
 
 impl RoomAction {
@@ -34,11 +33,16 @@ impl RoomAction {
         }
     }
 
-    fn execute(self, target: &Path, port: u16, start: &core::fixed_host::StartAttempt) -> Result<RoomOutcome> {
+    fn execute(self, target: &Path, port: u16) -> Result<RoomOutcome> {
         match self {
-            Self::Start | Self::StartPve => Ok(if core::fixed_host::start_room(target, port, self == Self::StartPve, start)? {
-                RoomOutcome::Open
-            } else { RoomOutcome::Cancelled }),
+            Self::Start => {
+                core::fixed_host::start(target, port)?;
+                Ok(RoomOutcome::Open)
+            }
+            Self::StartPve => {
+                core::fixed_host::start_pve(target, port)?;
+                Ok(RoomOutcome::Open)
+            }
             Self::Stop => match core::fixed_host::stop(target, port)? {
                 true => Ok(RoomOutcome::Closed),
                 false => Ok(RoomOutcome::AlreadyClosed),
@@ -49,21 +53,7 @@ impl RoomAction {
 
 impl AppController {
     pub(super) fn request_fixed_room(&mut self, action: RoomAction) {
-        if action == RoomAction::Stop {
-            if let Some(start) = self.fixed_room_start.as_ref() {
-                if start.cancel() {
-                    self.ui.set_fixed_room_can_cancel(false);
-                    self.ui.set_fixed_room_status(self.tr("正在取消建房…", "Cancelling room…", "起動をキャンセル中…").into());
-                }
-                return;
-            }
-            if !self.ui.get_busy() && self.ui.get_fixed_room_error() && self.active_fixed_room.is_none() {
-                self.ui.set_fixed_room_error(false);
-                self.ui.set_fixed_room_status(self.tr("未开房", "No room", "未起動").into());
-                return;
-            }
-        }
-        if self.ui.get_busy() || (action != RoomAction::Stop && self.active_fixed_room.is_some()) {
+        if self.steam.is_some() || self.ui.get_busy() || (action != RoomAction::Stop && self.active_fixed_room.is_some()) {
             return;
         }
         // 本次开启的房间固定使用原目录和端口；重启工具箱后也可按选定目录与端口关闭。
@@ -72,9 +62,9 @@ impl AppController {
         } else {
             let Some(port) = room_port(self.ui.get_fixed_room_port().as_str()) else {
                 let message = self.tr(
-                    "使用 1024 至 65535 的游戏端口，6969、8000、9000、9001 为保留端口",
-                    "Use 1024 to 65535. Ports 6969, 8000, 9000 and 9001 are reserved.",
-                    "1024～65535 を指定してください。6969、8000、9000、9001 は予約済みです",
+                    "使用 1024 至 65535 的游戏端口，6969、8000、9000 为保留端口",
+                    "Use 1024 to 65535. Ports 6969, 8000 and 9000 are reserved.",
+                    "1024～65535 を指定してください。6969、8000、9000 は予約済みです",
                 );
                 self.ui.set_fixed_room_error(true);
                 self.ui.set_fixed_room_status(message.into());
@@ -91,12 +81,6 @@ impl AppController {
         self.ui.set_fixed_room_port(port.to_string().into());
         self.ui.set_fixed_room_error(false);
         self.ui.set_busy(true);
-        if action == RoomAction::Stop { self.close_friend_host(); }
-        let start = Arc::new(core::fixed_host::StartAttempt::default());
-        if action != RoomAction::Stop {
-            self.fixed_room_start = Some(start.clone());
-            self.ui.set_fixed_room_can_cancel(true);
-        }
         let status = match action {
             RoomAction::Start | RoomAction::StartPve => self.tr("正在启动", "Starting", "起動中"),
             RoomAction::Stop => self.tr("正在关闭", "Stopping", "停止中"),
@@ -106,7 +90,7 @@ impl AppController {
         let tx = self.tx.clone();
         thread::spawn(move || {
             let result = action
-                .execute(&target, port, &start)
+                .execute(&target, port)
                 .map_err(|error| format!("{error:#}"));
             let _ = tx.send(AppMessage::FixedRoomFinished {
                 target,
@@ -124,8 +108,6 @@ impl AppController {
         action: RoomAction,
         result: std::result::Result<RoomOutcome, String>,
     ) {
-        self.fixed_room_start = None;
-        self.ui.set_fixed_room_can_cancel(false);
         self.ui.set_busy(false);
         let outcome = match result {
             Ok(outcome) => outcome,
@@ -135,14 +117,11 @@ impl AppController {
             }
         };
         self.active_fixed_room = (outcome == RoomOutcome::Open).then_some((target, port));
-        self.ui.set_room_host_players(-1);
-        if self.active_fixed_room.is_none() { self.close_friend_host(); }
         self.ui
             .set_fixed_room_running(self.active_fixed_room.is_some());
         let state = match outcome {
             RoomOutcome::Open => self.tr("房间已开启", "Room open", "ルーム起動済み"),
             RoomOutcome::Closed => self.tr("房间已关闭", "Room closed", "ルーム停止済み"),
-            RoomOutcome::Cancelled => self.tr("建房已取消，可以重试", "Cancelled. Ready to retry", "キャンセルしました。再試行できます"),
             RoomOutcome::AlreadyClosed => self.tr(
                 "此端口没有运行中的固定房间",
                 "No managed room on this port",
@@ -251,9 +230,6 @@ mod tests {
         let ui = AppWindow::new()?;
         ui.set_page(2);
         let controller = AppController::new(ui.clone_strong())?;
-        // 固定列表状态，避免切换页签时的公共服务器请求和本地房间回执竞速。
-        ui.set_servers_loading(true);
-        ui.set_server_status_text("List refresh pending".into());
         controller
             .borrow()
             .stop_background
@@ -271,8 +247,7 @@ mod tests {
             .collect();
         assert!(colors.len() > 50, "Expected a rendered server page");
         ui.set_fixed_room_port("0".into());
-        let start = ui.invoke_room_action_center(true);
-        click(&window, start.x, start.y);
+        click(&window, 800., 310.);
         assert!(
             ui.get_fixed_room_error(),
             "Start button did not validate the port"
@@ -294,12 +269,10 @@ mod tests {
             let foreign = UdpSocket::bind(("127.0.0.1", 0))?;
             let port = foreign.local_addr()?.port();
             ui.set_fixed_room_port(port.to_string().into());
-            let before = ui.get_server_status_text();
             let center = ui.invoke_room_mode_center(true);
             click(&window, center.x, center.y);
             assert!(ui.get_fixed_room_pve());
-            let start = ui.invoke_room_action_center(true);
-            click(&window, start.x, start.y);
+            click(&window, 800., 310.);
             assert!(ui.get_busy());
             assert!(ui.get_fixed_room_status().contains(&port.to_string()));
             assert!(ui.get_fixed_room_status().contains("PvE"));
@@ -307,11 +280,9 @@ mod tests {
             assert!(ui.get_fixed_room_error() && ui.get_app_dialog_error());
             assert!(ui.get_app_dialog_text().contains(&format!("UDP {port}")));
             controller.borrow_mut().hide_app_dialog();
-            assert_eq!(ui.get_server_status_text(), before);
-            paint(&window, 980, 600);
-            let back = ui.invoke_room_action_center(false);
-            click(&window, back.x, back.y);
-            assert!(!ui.get_busy(), "Returning from failure must not stop unrelated processes");
+            click(&window, 900., 310.);
+            assert!(ui.get_busy(), "Stop button did not dispatch");
+            wait_for_room(&controller, &ui);
             assert!(!ui.get_fixed_room_running() && !ui.get_fixed_room_error());
             let peer = UdpSocket::bind(("127.0.0.1", 0))?;
             peer.send_to(b"alive", foreign.local_addr()?)?;
@@ -319,27 +290,6 @@ mod tests {
             let mut received = [0; 5];
             foreign.recv_from(&mut received)?;
             assert_eq!(&received, b"alive");
-
-            // 工作线程尚未回报时，真实页面的取消按钮应接收点击；第二次点击不能重复取消。
-            let attempt = Arc::new(core::fixed_host::StartAttempt::default());
-            controller.borrow_mut().fixed_room_start = Some(attempt.clone());
-            ui.set_busy(true);
-            ui.set_fixed_room_can_cancel(true);
-            paint(&window, 980, 600);
-            let cancel = ui.invoke_room_action_center(false);
-            click(&window, cancel.x, cancel.y);
-            assert!(!ui.get_fixed_room_can_cancel() && !attempt.cancel());
-            assert!(ui.get_busy());
-            assert_eq!(ui.get_fixed_room_status().as_str(),
-                controller.borrow().tr("正在取消建房…", "Cancelling room…", "起動をキャンセル中…"));
-            controller.borrow_mut().finish_fixed_room(
-                target.clone(), port, RoomAction::StartPve, Ok(RoomOutcome::Cancelled));
-            assert!(!ui.get_busy() && !ui.get_fixed_room_error());
-
-            // 注册失败与主动取消同一拍到达，取消后不应再弹“启动失败”。
-            ui.set_vnt_stopping(true);
-            controller.borrow_mut().apply_vnt_event(VntEvent::Failed("registration closed".into()));
-            assert!(!ui.get_vnt_stopping() && !ui.get_vnt_busy() && !ui.get_show_app_dialog());
 
             // 成功回执与系统端口冲突分别覆盖 UI 消费队列和核心工作线程。
             let tx = controller.borrow().tx.clone();
@@ -366,25 +316,6 @@ mod tests {
                 }
                 paint(&window, 1260, 780);
             }
-            // 已关闭的房间和残留的“开启”回执都不能复制邀请或加入本机无关监听。
-            ui.invoke_join_own_room_clicked();
-            assert!(!ui.get_busy() && !ui.get_fixed_room_running());
-            controller.borrow_mut().finish_fixed_room(target.clone(), port, RoomAction::Start, Ok(RoomOutcome::Open));
-            ui.invoke_copy_room_invite_clicked(false);
-            assert!(!ui.get_fixed_room_running() && !ui.get_busy());
-
-            ui.invoke_join_server_clicked("brt://lan/127.0.0.1:7777".into());
-            assert!(ui.get_show_app_dialog() && !ui.get_busy());
-            ui.invoke_app_dialog_primary();
-            // 没连 VNT 的邀请停在组网页；保留实际端口，取消后不启动游戏/组网。
-            ui.invoke_join_server_clicked("brt://vnt/10.26.0.8:18777".into());
-            assert_eq!(ui.get_page(), 3);
-            assert_eq!(ui.get_vnt_game_port().as_str(), "18777");
-            assert_eq!(ui.get_pending_friend_invite().as_str(), "brt://vnt/10.26.0.8:18777");
-            assert!(!ui.get_vnt_running() && !ui.get_busy());
-            controller.borrow_mut().invite_auto_route = Some(("10.26.0.8:18777".parse()?, Instant::now()+Duration::from_secs(45)));
-            ui.invoke_cancel_room_invite_clicked();
-            assert!(ui.get_pending_friend_invite().is_empty() && controller.borrow().invite_auto_route.is_none());
             Ok(())
         })();
         ui.hide()?;

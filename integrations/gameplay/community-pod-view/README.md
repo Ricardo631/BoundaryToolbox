@@ -9,6 +9,4 @@
 验证脚本从原作挂载数据表读取全部 27 行，追踪 Blueprint 父类和原生 SDK 继承关系，并逐项测试左右肩。15 款使用手持控制器，12 款按独立的发射或激活状态显示。132 项对照覆盖常规操作、先收到肩位后收到拥有者、跨死亡和切枪。程序运行原版与候选的实际界面入口，并编译对应的完整社区源码。零售游戏中的最终画面及挂载按键仍需新一局验证。
 
 ```powershell
-.\verify.ps1 -Layout v084 -CommunityRoot D:\path\to\v084-source -OutDir D:\path\to\verification
-.\verify.ps1 -Layout split -CommunityRoot D:\path\to\rebound-source -OutDir D:\path\to\verification
 ```

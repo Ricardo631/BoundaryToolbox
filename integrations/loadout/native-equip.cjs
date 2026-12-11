@@ -21,7 +21,7 @@ const probeGold = { SkinItem: 'PROBE_ORIGINAL', PaintItem: 'PROBE_ORIGINAL_PTMet
 function sourceFor(f, source, origin) {
     if (origin === 'release') return extractRelease(f.root, process.env.PROFILE_TEST_RELEASE);
     if (origin === 'main') {
-        const main = process.env.PROFILE_TEST_MAIN || 'C:/BrtWork/SDK/BoundaryMetaServer-main';
+        const main = process.env.PROFILE_TEST_MAIN || 'fixtures/external/bianjingyouxiqidong/BoundaryMetaServer-main';
         const dir = path.join(f.root, 'main');
         fs.mkdirSync(path.join(dir, 'game'), { recursive: true });
         for (const rel of ['index.js', 'game/proto', 'game/definitions']) {

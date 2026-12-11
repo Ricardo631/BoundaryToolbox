@@ -58,8 +58,14 @@ fn main() -> Result<()> {
                 return emit(reply);
             }
             let log = File::create(home.join("fixture.log"))?;
-            let mut service = profile
-                .command(home)?
+            let mut command = profile.command(home)?;
+            // 仅测试探针可注入合成账号；正式进程从活动 Steam 会话获取。
+            for key in ["BRT_PARTY_OWNER", "BRT_PARTY_PERSONA"] {
+                if let Some(value) = env::var_os(key) { command.env(key, value); }
+            }
+            // Only this isolated regression executable can substitute the room signer.
+            if let Some(value)=env::var_os("BRT_TEST_SIGNER"){command.env("BRT_PROFILE_ROOM_SIGNER",value);}
+            let mut service = command
                 .env("PORT", &args[3])
                 .env("RPC_PORT", &args[4])
                 .env("MATCHMAKING_PORT", &args[5])

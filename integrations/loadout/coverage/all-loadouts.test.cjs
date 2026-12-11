@@ -45,7 +45,7 @@ function save() {
     fs.writeFileSync(output,JSON.stringify(report,null,2)+'\n');
 }
 const t={same};
-const owner='76561198231063043',peer='76561197988188971';
+const owner='76561198000003971',peer='76561198000003972';
 async function exercise(f,secret) {
     fs.symlinkSync(fs.realpathSync(path.join(source,'node_modules')),path.join(f.dir,'node_modules'),
         process.platform==='win32'?'junction':'dir');

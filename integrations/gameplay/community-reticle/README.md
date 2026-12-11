@@ -7,5 +7,4 @@
 以下脚本会在独立副本中应用差异，检查回退，用当前检出的 SDK 分别编译原版、修订版的完整 UI 源文件，再验证两者的 37 项控件动作（含首次出生和死亡时归属延迟、其他视口及其他角色）。这是社区源码的回调测试；不能单独证明 Steam 零售对局已加载修订。拆分版用 `-Layout split`。[复核脚本](verify.ps1) · [动作与断言](reticle.test.cpp)
 
 ```powershell
-.\verify.ps1 -CommunityRoot 'D:\src\ProjectRebound' -OutDir "$env:TEMP\BrtReticle" -Layout v084
 ```

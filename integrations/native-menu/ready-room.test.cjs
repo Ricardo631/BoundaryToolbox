@@ -207,13 +207,13 @@ test('a lost first local offer recovers once without another native Query', { ti
 
 test('retail match-finished callback has no endpoint parameter; published SetPresence is an incoming string', () => {
   const ui = process.env.BOUNDARY_MATCH_FINISHED_UI ||
-    'C:/BrtWork/Assets/ui_export_2026-10-19/raw/ProjectBoundary/Content/UI/MainMenu/Message/UMG_Message_MatchmakingFinished.json';
+    'fixtures/external/MainMenu/Message/UMG_Message_MatchmakingFinished.json';
   const rows = JSON.parse(fs.readFileSync(ui, 'utf8').replace(/^\uFEFF/, ''));
   const join = rows.find(entry => entry.Type === 'Function' && entry.Name === 'On Player Join Game');
   assert.ok(join);
   assert.deepEqual(join.ChildProperties || [], []);
   assert.ok(rows.some(entry => entry.ChildProperties?.some(p => p.Name === 'CallFunc_HasLobbyStarted_ReturnValue')));
-  const snapshot = process.env.BOUNDARY_META_SNAPSHOT || 'C:/BrtWork/SDK/sdk-fixture/validation-server';
+  const snapshot = process.env.BOUNDARY_META_SNAPSHOT || 'fixtures/external/bianjingyouxiqidong/.codex-repair-20261114-loadout/validation-server';
   const proto = require(path.join(snapshot, 'node_modules/protobufjs'));
   const type = proto.parse(member('BoundaryMetaServer-main/game/proto/Request/SetPartyPresenceRequest.proto'))
     .root.lookupType('ProjectBoundary.SetPartyPresenceRequest');

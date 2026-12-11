@@ -194,11 +194,7 @@ impl AppController {
             );
         }
 
-        if !self.ui.get_vnt_running() && !self.ui.get_vnt_busy() {
-            apply_vnt_idle_to_ui(&self.ui, language);
-            self.set_vnt_server_rows(vnt_server_placeholder_rows(language));
-            self.set_vnt_peer_rows(vnt_placeholder_rows(language));
-        }
+
 
         self.refresh_system_status_text();
         self.sync_github_proxy_current_selection();

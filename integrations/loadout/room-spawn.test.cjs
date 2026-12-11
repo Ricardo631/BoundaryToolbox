@@ -11,7 +11,7 @@ if (!process.argv[2]) throw Error('Usage: node room-spawn.test.cjs <archive-serv
 const src = path.resolve(process.argv[2]);
 const out = process.argv[3] && path.resolve(process.argv[3]);
 if (out) fs.mkdirSync(out,{recursive:true});
-const a = '76561198017477547', b = '76561198174518407', unseen = '76561198245648873';
+const a = '76561198000003001', b = '76561198000003002', unseen = '76561198000003003';
 const tk = 'PEACE_RU-AKM', dmr = 'PEACE_GSW-DMR', probe = 'PROBE_GSW-DMR';
 const sight4 = 'GSW-DMR_SGT-ACOG-4X', sight3 = 'GSW-DMR_SGT-REFLEX-3X';
 const drum = 'RU-AKM_MAG-AK-DRUM', std = 'RU-AKM_MAG-AK-STD';

@@ -6,6 +6,7 @@ export component SettingsPage inherits Workbench {
     in property <bool> busy;
     in property <bool> has_target;
     in property <bool> update_checking;
+    in property <bool> update_available;
     in property <string> update_status_text;
     in-out property <string> github_proxy_text;
     in property <bool> github_proxy_loading;
@@ -17,6 +18,7 @@ export component SettingsPage inherits Workbench {
     callback copy_feedback_clicked();
     callback open_logs_clicked();
     callback check_updates_clicked();
+    callback install_update_clicked();
     callback github_proxy_changed(proxy: string);
     callback open_github_proxy_dialog_clicked();
     callback refresh_github_proxies_clicked();
@@ -42,6 +44,8 @@ export component SettingsPage inherits Workbench {
     HorizontalLayout { spacing: 8px; alignment: start;
         Command { label: root.update_checking ? I18n.tr("检查中", "Checking", "確認中") : I18n.tr("检查更新", "Check for updates", "更新を確認");
             enabled: !root.busy && !root.update_checking; clicked => { root.check_updates_clicked(); } }
+        Command { label: I18n.tr("下载并安装更新", "Download and install", "更新をインストール");
+            enabled: root.update_available && !root.busy && !root.update_checking; clicked => { root.install_update_clicked(); } }
         Command { label: I18n.tr("打开日志目录", "Open logs", "ログを開く"); enabled: !root.busy; clicked => { root.open_logs_clicked(); } }
     }
     Divider {}

@@ -7,7 +7,7 @@ const {fixture}=require(path.join(integration,'fixture.cjs')), {managed}=require
 const {createRoomSpawnClient}=require(path.join(integration,'room-spawn-client.cjs'));
 const [scratch, exe, src, baseline] = process.argv.slice(2);
 if(!scratch || !exe || !src || !baseline)throw Error('usage: node verify-http.cjs work-dir read.exe archive-source original-room-spawn.cjs');
-const owner='76561198123363522', stranger='76561198059932077';
+const owner='76561198000004140', stranger='76561198000004141';
 const normalize=s=>s.replaceAll('\r\n','\n');
 
 async function exercise(original) {

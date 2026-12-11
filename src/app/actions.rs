@@ -454,7 +454,7 @@ impl AppController {
                         title: "安装".to_string(),
                         status: status.to_string(),
                         error: if cancel_token.is_cancelled() { error.to_string() } else {
-                            format!("{error:#}")
+                            format!("{error:#}\n\nProjectRebound · {}\n可从出发页的 GitHub 入口查看发布包。", core::community_install::REPOSITORY)
                         },
                     });
                 }
@@ -551,17 +551,6 @@ impl AppController {
         if self.ui.get_busy() { return; }
         let title = format!("启动 {}", mode.display_name());
         let display_title = self.localize_action_title(&title);
-        if matches!(mode, LaunchMode::Pve) && self.ui.get_vnt_running() && self.ui.get_vnt_no_tun() {
-            self.show_error_dialog(
-                &display_title,
-                &self.tr(
-                    "无网卡模式下不能同时启动 PVE 服务端，请切换到网卡模式后再启动。",
-                    "The PVE server cannot be launched in no-adapter mode. Switch to adapter mode first.",
-                    "アダプターなしモードでは PVE サーバーを同時起動できません。アダプターモードに切り替えてください。",
-                ),
-            );
-            return;
-        }
         let target = match self.require_target() {
             Ok(target) => target,
             Err(error) => {

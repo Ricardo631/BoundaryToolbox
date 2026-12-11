@@ -13,5 +13,4 @@
 下面的脚本使用独立测试档案和 C++ WinHTTP 客户端测试正式房间服务。它还在一个持续运行的进程中执行专服的连接辨认代码，测试未断线、断线重连和复用同一对象地址三种情形。只有控制器和网络对象由测试替身提供。零售客户端在重连后显示的画面仍待实局确认。[测试脚本](tests/verify.ps1)
 
 ```powershell
-.\tests\verify.ps1 -CommunityModule 'D:\src\ProjectRebound\Payload' -ArchiveSource 'D:\src\BoundaryMetaServer-main'
 ```

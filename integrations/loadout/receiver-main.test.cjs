@@ -59,7 +59,7 @@ async function verify(source, directory) {
             const { appDir } = managed(f.root, f.dir);
             assert.deepEqual(JSON.parse(fs.readFileSync(path.join(appDir,'receiver-main.json'))),catalog);
             await f.start(appDir);
-            const player = '76561198125571485', peerId = '76561198030041405';
+            const player = '76561198000003201', peerId = '76561198000003202';
             const api = await f.login(player), peer = await f.login(peerId);
             const room = createRoomSpawnClient({ origin: f.origin(), roomId: 'minifarm', credential: key });
             const first = await room.admit(player), second = await room.admit(peerId);
@@ -93,7 +93,7 @@ async function verify(source, directory) {
             const invalid = await second.prepareEnvelope(3,choice);
             noReceiver(invalid.loadout.FirstWeaponPartData);
             noReceiver(invalid.loadout.SecondWeaponPartData);
-            const idOnly = '76561198162619544';
+            const idOnly = '76561198000003203';
             const old = await f.login(idOnly);
             await old.equip(sample.role,1,sample.primary);
             await old.parts(sample.role,{WeaponId:dmr.WeaponId,Parts:[dmr.Parts[1]]});
@@ -129,7 +129,7 @@ async function verify(source, directory) {
             assert.deepEqual(Object.values(catalog.suits[eventGun.suits[0]].paints),['EVENT-TP82_ReceiverMain_PTOriginal']);
             await assert.rejects(originalClient.prepareEnvelope(4,{role:'PROBE',primary:'PROBE_EVENT-TP82',secondary:'None'}));
             await assert.rejects(originalClient.prepareEnvelope(4,{role:'PROBE',primary:'PROBE_GSW-MG-HC',secondary:'None'}));
-            const batchId = '76561198094854023';
+            const batchId = '76561198000003204';
             const archive = await f.login(batchId), authenticated = await room.admit(batchId);
             const all = await verifyAllowedColors(source,archive,authenticated);
             const result = { primary: expected.primary, secondary: expected.secondary,

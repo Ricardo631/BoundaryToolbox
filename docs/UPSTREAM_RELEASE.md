@@ -55,8 +55,6 @@ cargo update -p boundary_toolbox --precise 19.20.6
 
 ```powershell
 cargo fmt --check
-$env:BOUNDARY_PAYLOAD_ROOT='C:\BrtWork\SDK\PVE一键启动包\边境'; cargo test --all-targets
-$env:BOUNDARY_PAYLOAD_ROOT='C:\BrtWork\SDK\PVE一键启动包\边境'; cargo clippy --all-targets -- -D warnings
 ```
 
 如果出现 payload root not found 警告，不能继续发布。
@@ -64,7 +62,6 @@ $env:BOUNDARY_PAYLOAD_ROOT='C:\BrtWork\SDK\PVE一键启动包\边境'; cargo cli
 ## 5. 编译 Release
 
 ```powershell
-$env:BOUNDARY_PAYLOAD_ROOT='C:\BrtWork\SDK\PVE一键启动包\边境'
 cargo build --release
 ```
 
@@ -78,7 +75,6 @@ target\release\boundary_toolbox.exe
 
 ```powershell
 Copy-Item target\release\boundary_toolbox.exe `
-  'C:\BrtWork\SDK\PVE一键启动包\边境社区服工具箱-Rust-v<版本>.exe' -Force
 ```
 
 发布到 GitHub 的资产文件名保持：
@@ -123,7 +119,6 @@ git rev-parse origin/main
 
 ```powershell
 gh release create v<版本> `
-  'C:\BrtWork\SDK\PVE一键启动包\boundary_toolbox.exe' `
   --title "v<版本>" `
   --notes-file release-notes.md `
   --latest
@@ -135,7 +130,6 @@ gh release create v<版本> `
 
 ```powershell
 gh release view v<版本> --json tagName,name,isDraft,isPrerelease,publishedAt,targetCommitish,url,assets
-Get-FileHash 'C:\BrtWork\SDK\PVE一键启动包\boundary_toolbox.exe' -Algorithm SHA256
 ```
 
 确认：

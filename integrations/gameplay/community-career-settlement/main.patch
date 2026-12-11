@@ -1,0 +1,20 @@
+--- a/ProjectReboundMainDLL/BrtInventory/RoomHttp.hpp
++++ b/ProjectReboundMainDLL/BrtInventory/RoomHttp.hpp
+@@ -21,3 +21,4 @@
+     const Name& RoomId() const { return room_; }
++    void Settle(const Json& snapshot) const { Post(L"career-settle",snapshot,204); }
+     std::string OwnerBirthPlan(const Member& authenticated, std::uint64_t sequence, const Selection& chosen) const;
+     std::string ReconnectMenu(const Member& member, const Name& previous) const;
+--- a/ProjectReboundMainDLL/Hooking/ServerEventHooks.cpp
++++ b/ProjectReboundMainDLL/Hooking/ServerEventHooks.cpp
+@@ -3,3 +3,4 @@
+ 
+ #include "ServerEventHooks.h"
++#include "../BrtInventory/CareerSettlement.hpp"
+ #include "HookCore.h"
+@@ -26,3 +27,5 @@
+ {
+     const FCachedProcessEventInfo& EventInfo = GetProcessEventInfo(Function);
++    if (EventInfo.FullName == "Function ProjectBoundary.PBPlayerController.ClientMatchHasEnded")
++        brt::career::Observe(Object, Parms);
+     brt::birth_trace::Scope birthTrace(Object, EventInfo.FullName, Parms);

@@ -120,6 +120,10 @@ impl Selection {
     }
 
     fn read_from(path: &Path) -> Result<Self> {
+        Self::read_shared(path, false)
+    }
+
+    fn read_shared(path: &Path, shared: bool) -> Result<Self> {
         let mut bytes = Vec::new();
         OpenOptions::new()
             .read(true)
@@ -132,7 +136,7 @@ impl Selection {
             serde_json::from_slice(bytes.strip_prefix(b"\xef\xbb\xbf").unwrap_or(&bytes))
                 .with_context(|| format!("无法核对本机人机配置：{}", path.display()))?;
         ensure!(
-            value.mode == "pve" && value.offline,
+            (value.mode == "pve" || shared && value.mode == "pvp") && value.offline,
             "菜单只发布配置明确为 pve、offline=true 的本机房间"
         );
         ensure!(
@@ -149,6 +153,11 @@ impl Selection {
         self.difficulty.as_deref().unwrap_or("normal")
     }
     fn class(&self) -> Result<String> {
+        if self.mode=="pvp" {
+            ensure!(matches!(self.difficulty(), "Purge"|"Rush"|"CapFlag"|"Conquest"), "无效的 PvP 模式");
+            let bp=format!("PBGameMode_{}_BP",self.difficulty());
+            return Ok(format!("/Game/Online/GameMode/{bp}.{bp}_C"));
+        }
         let diff = match self.difficulty() {
             "easy" => "Easy",
             "normal" => "Normal",
@@ -208,7 +217,8 @@ impl Room {
         Ok(Self { wrapper, game })
     }
 
-    fn socket_owner(port: u16) -> Result<Option<u32>> {
+    fn socket_owner(port: u16) -> Result<Option<u32>> {Self::socket_owner_binding(port,false)}
+    fn socket_owner_binding(port:u16, external:bool) -> Result<Option<u32>> {
         let mut reachable = false;
         let mut owner = None;
         for row in get_sockets_info(
@@ -229,7 +239,7 @@ impl Room {
                     return Ok(None);
                 }
             }
-            reachable |= matches!(udp.local_addr, IpAddr::V4(ip) if ip.is_unspecified() || ip == Ipv4Addr::LOCALHOST);
+            reachable |= matches!(udp.local_addr, IpAddr::V4(ip) if ip.is_unspecified() || !external && ip == Ipv4Addr::LOCALHOST);
         }
         Ok(owner.filter(|_| reachable))
     }

@@ -16,7 +16,7 @@ async function main(){
         const primary=use(old,'fixture-kit').managed(f.root,f.dir), upgraded=use(fresh,'fixture-kit').managed(staging,f.dir);
         assert.equal(primary.loadoutDir,upgraded.loadoutDir);
         await f.start(primary.appDir);
-        const owner='76561198139410235', role='PEACE';
+        const owner='76561198000003973', role='PEACE';
         const pick={role,primary:'PEACE_RU-AKM',secondary:'PEACE_GSW-DMR'};
         const person=await f.login(owner);
         assert.equal(await person.roleStatus(role,1,pick.primary),200);

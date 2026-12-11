@@ -14,11 +14,11 @@ const { modesFrom, withPvePlaylists, pvePlan, resolveTutorial, tutorialWorld,
   packageNames, tutorialKeys, managedRegionCatalog, regionReplySummary } = require('./native-menu.cjs');
 
 const source = process.env.BOUNDARY_META_SNAPSHOT ||
-  'C:/BrtWork/SDK/sdk-fixture/validation-server';
+  'fixtures/external/bianjingyouxiqidong/.codex-repair-20261114-loadout/validation-server';
 const content = process.env.BOUNDARY_MENU_EXPORTS ||
-  'C:/BrtWork/Assets/exports/ui-current/properties/ProjectBoundary/Content/UI/MainMenu';
+  'fixtures/external/Content/UI/MainMenu';
 const manifest = fs.readFileSync(process.env.BOUNDARY_PACKAGE_LIST ||
-  'C:/BrtWork/Assets/reports/all-source-paths.txt', 'utf8');
+  'fixtures/external/BoundaryAssetLab/reports/all-source-paths.txt', 'utf8');
 const localWorlds = packageNames(manifest);
 const modeFile = 'game/definitions/DT_GameModeDefinition.json';
 const table = require(path.resolve(source, modeFile));
@@ -167,28 +167,6 @@ test('a local lease keeps the original row first and preserves community entries
   assert.equal(active.Event, base.Event);
   assert.deepEqual(withPvePlaylists({ ...base, PVE: [custom] }, table, () => lease), active);
   assert.equal(JSON.stringify(base), before);
-});
-
-test('next-match cards are local, idempotent and restricted to seven retail assignments', () => {
-  const base = {PVE:[], PVP:[{Name:'QuickPlay'}]};
-  const lease = {v:1, runId:'local', autoPool:true, nextMatch:1, mode:'pve', offline:true,
-    expiresAt:Date.now()+12000, controlIpc:{v:1,port:31611,nonce:'0'.repeat(64)}};
-  const catalog = withPvePlaylists(base, table, () => lease);
-  assert.deepEqual(withPvePlaylists(catalog, table, () => lease), catalog);
-  assert.equal(catalog.PVE.length, 13);
-  assert.equal(catalog.PVP, base.PVP);
-  // 检查玩家所选难度与原版图片行对应，随机难度不借用某一档的头盔。
-  for (const row of catalog.PVE) {
-    const match = /^(?:Rush_PVE_|BRT_NEXT_)(Easy|Normal|Hard)(?:_|$)/.exec(row.Name);
-    const small = match ? 'Rush_PVE_' + match[1] : 'PVEBG';
-    assert.deepEqual(row.PlotImage, [{zh:small},{en:small}], row.Name);
-    assert.deepEqual(row.LargePlotImage, [{zh:'PVEBG'},{en:'PVEBG'}], row.Name);
-  }
-  const all = require('./native-menu.cjs').nextCards(table)[0];
-  assert.equal(all.id, 'BRT_NEXT_Any');
-  assert.equal(new Set(all.pairs.map(p => p.mode + '/' + p.map)).size, 7);
-  for (const delta of [{nextMatch:0}, {offline:false}, {mode:'pvp'}, {expiresAt:0}, {controlIpc:{v:1,port:8000}}])
-    assert.ok(!withPvePlaylists(base,table,() => ({...lease, ...delta})).PVE.some(r => r.Name.startsWith('BRT_NEXT_')));
 });
 
 test('tutorial keys need an explicit mapping; direct worlds must exist in the retail list', () => {

@@ -12,7 +12,6 @@
 在 Windows 的 Visual Studio 2022 C++ Build Tools 环境中，以下命令把差异应用到独立副本，检查可回退性，用其 SDK 编译原版和修订版的完整源文件，再用同一 21 项动作测试两份完整客户端回调。测试生成的 `callback-test.exe`、逐项结果和 `results.json` 保存在 `-OutDir` 下新建的目录。提供匹配的社区检出路径即可，拆分版使用 `-Layout split`。[验证脚本](verify.ps1) · [动作与断言](callback.test.cpp)
 
 ```powershell
-.\verify.ps1 -CommunityRoot 'D:\src\ProjectRebound' -OutDir "$env:TEMP\BrtPodRegression" -Layout v084
 ```
 
 此回归能核对社区额外调用了几次 Blueprint。录像中的六格麻雀瞄环与主动切枪时探针模型的最终显示，需要零售游戏内的相同动作验证。

@@ -19,7 +19,7 @@ async function main() {
         fs.cpSync(fs.realpathSync(path.join(source,'node_modules')), path.join(f.dir,'node_modules'),{recursive:true});
         const { appDir } = managed(f.root,f.dir);
         await f.start(appDir);
-        const steam = '76561198014490387';
+        const steam = '76561198000003015';
         const user = await f.login(steam);
         for (const [slot,id] of [[1,sample.primary],[2,sample.secondary],[4,sample.mobility],[5,sample.left],[6,sample.right]])
             await user.equip(sample.role,slot,id);

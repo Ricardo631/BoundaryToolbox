@@ -8,7 +8,6 @@ export component StartPage inherits Rectangle {
     in property <image> artwork;
     in property <bool> has-target;
     in property <bool> busy;
-    in property <bool> vnt-no-tun;
     in-out property <bool> launch-pve-server;
     callback open-guide();
     in property <int> language-mode;
@@ -55,7 +54,7 @@ export component StartPage inherits Rectangle {
                     label: I18n.tr("进入原版大厅", "Launch game lobby", "ロビーを起動");
                     sub: root.status-text;
                     primary: true; accent: #ffb765;
-                    enabled: root.has-target && !root.busy && !(root.launch-pve-server && root.vnt-no-tun);
+                    enabled: root.has-target && !root.busy;
                     clicked => { root.launch-client-clicked(); }
                 }
                 OptionSwitch {

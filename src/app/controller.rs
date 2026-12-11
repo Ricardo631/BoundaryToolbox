@@ -85,7 +85,6 @@ impl AppController {
         let language = i18n::resolve_language(language_mode);
         let github_proxy_prefix = app_prefs.github_proxy_prefix.clone();
         let network_proxy_url = app_prefs.network_proxy_url.clone();
-        let vnt_prefs = app_prefs.vnt.clone();
         ui.set_language(language);
         ui.set_language_mode(language_mode);
         for steam in core::pathing::steam_registry_paths() {
@@ -117,41 +116,13 @@ impl AppController {
                 .collect::<Vec<_>>(),
         ));
         let drive_model = Rc::new(VecModel::<DriveRow>::default());
-        let server_model = Rc::new(VecModel::from(vec![server_placeholder_row(
-            i18n::tr(
-                language,
-                "正在加载服务器列表",
-                "Loading server list",
-                "サーバー一覧を読み込み中",
-            ),
-            i18n::tr(
-                language,
-                "等待接口返回数据",
-                "Waiting for the API response",
-                "API 応答待ち",
-            ),
-            language,
-        )]));
         let github_proxy_model = Rc::new(VecModel::from(initial_github_proxy_rows(
             &github_proxy_prefix,
             language,
         )));
-        let vnt_server_option_model = Rc::new(VecModel::from(
-            vnt_prefs
-                .server_options
-                .iter()
-                .map(|server| SharedString::from(server.as_str()))
-                .collect::<Vec<_>>(),
-        ));
-        let vnt_server_model = Rc::new(VecModel::from(vnt_server_placeholder_rows(language)));
-        let vnt_peer_model = Rc::new(VecModel::from(vnt_placeholder_rows(language)));
         ui.set_port_rows(ModelRc::from(port_model.clone()));
         ui.set_drive_rows(ModelRc::from(drive_model.clone()));
-        ui.set_server_rows(ModelRc::from(server_model.clone()));
         ui.set_github_proxy_rows(ModelRc::from(github_proxy_model.clone()));
-        ui.set_vnt_server_options(ModelRc::from(vnt_server_option_model.clone()));
-        ui.set_vnt_server_rows(ModelRc::from(vnt_server_model.clone()));
-        ui.set_vnt_peer_rows(ModelRc::from(vnt_peer_model.clone()));
         ui.set_payload_label(core.payload_label().into());
         ui.set_detected_text(
             i18n::tr(
@@ -214,17 +185,8 @@ impl AppController {
         ui.set_install_progress_detail("".into());
         ui.set_install_progress_detail_lines(1);
         ui.set_show_github_proxy_dialog(false);
+        ui.set_release_version(APP_VERSION.into());
         ui.set_has_target(false);
-        ui.set_servers_loading(false);
-        ui.set_server_status_text(
-            i18n::tr(
-                language,
-                "服务器列表：未刷新",
-                "Server list: not refreshed",
-                "サーバー一覧: 未更新",
-            )
-            .into(),
-        );
         ui.set_update_checking(false);
         ui.set_update_status_text(
             i18n::tr(
@@ -249,7 +211,6 @@ impl AppController {
         );
         ui.set_show_drive_dialog(false);
         ui.set_show_app_dialog(false);
-        ui.set_show_vnt_host_dialog(false);
         ui.set_app_dialog_confirm(false);
         ui.set_app_dialog_input(false);
         ui.set_app_dialog_error(false);
@@ -261,19 +222,6 @@ impl AppController {
         ui.set_app_dialog_secondary_text(i18n::tr(language, "取消", "Cancel", "キャンセル").into());
         ui.set_app_dialog_tertiary_text("".into());
         ui.set_app_dialog_has_tertiary(false);
-        ui.set_vnt_server_text(vnt_prefs.server_text.into());
-        ui.set_vnt_new_server_text("".into());
-        ui.set_vnt_username(vnt_prefs.username.into());
-        ui.set_vnt_network_code(vnt_prefs.network_code.into());
-        ui.set_vnt_password(vnt_prefs.password.into());
-        ui.set_vnt_no_tun(true);
-        ui.set_vnt_no_punch(vnt_prefs.no_punch);
-        ui.set_vnt_compress(vnt_prefs.compress);
-        ui.set_vnt_rtx(vnt_prefs.rtx);
-        ui.set_vnt_busy(false);
-        ui.set_vnt_running(false);
-        apply_vnt_idle_to_ui(&ui, language);
-
         let controller = Rc::new(RefCell::new(Self {
             ui,
             core,
@@ -284,27 +232,18 @@ impl AppController {
             port_target,
             session_log_file,
             current_target: None,
+            steam: None,
+            listener: None,
             active_fixed_room: None,
-            reading_room_counts: false,
-            fixed_room_start: None,
             drive_model,
             port_model,
-            server_model,
             github_proxy_model,
-            vnt_server_option_model,
-            vnt_server_model,
-            vnt_peer_model,
-            vnt_session: None,
-            friend_room: None,
-            public_rooms: Default::default(),
-            vnt_host_selection_pending: false,
-            invite_auto_route: None,
-            vnt_restart_after_stop: None,
             system_report: None,
             app_prefs,
             is_admin,
             install_cancel: None,
             auto_select_github_proxy_after_refresh: false,
+            available_update: None,
             pending_dialog_action: PendingDialogAction::None,
         }));
 
@@ -356,6 +295,9 @@ impl AppController {
             app.on_open_github_proxy_dialog_clicked(move || {
                 let controller = controller.borrow_mut();
                 controller.ui.set_show_github_proxy_dialog(true);
+                if controller.ui.get_tutorial_active() && controller.ui.get_tutorial_step() == 2 {
+                    controller.ui.set_tutorial_step(3);
+                }
             });
         }
         {
@@ -513,8 +455,9 @@ impl AppController {
         }
         {
             let controller = Rc::clone(controller);
-            app.on_refresh_servers_clicked(move || {
-                controller.borrow_mut().start_refresh_servers();
+            app.on_install_update_clicked(move || {
+                let mut c = controller.borrow_mut();
+                if let Some(result) = c.available_update.clone() { c.start_update_download(result); }
             });
         }
         {
@@ -523,45 +466,9 @@ impl AppController {
         }
         {
             let controller = Rc::clone(controller);
-            app.on_copy_server_address_clicked(move |address| {
-                controller
-                    .borrow_mut()
-                    .copy_server_address(address.to_string());
-            });
-        }
-        {
-            let controller = Rc::clone(controller);
             app.on_join_server_clicked(move |address| {
-                controller.borrow_mut().join_friend_input(address.as_str());
+                controller.borrow_mut().start_join_match(address.as_str());
             });
-        }
-        {
-            let c = Rc::clone(controller);
-            app.on_join_clipboard_clicked(move || c.borrow_mut().join_clipboard_invite());
-        }
-        {
-            let c = Rc::clone(controller);
-            app.on_copy_room_invite_clicked(move |vnt| c.borrow_mut().copy_room_invite(vnt));
-        }
-        {
-            let c = Rc::clone(controller);
-            app.on_share_friend_room_clicked(move || c.borrow_mut().share_friend_room());
-            let c = Rc::clone(controller);
-            app.on_toggle_public_room(move || c.borrow_mut().toggle_public_room());
-            let c = Rc::clone(controller);
-            app.on_refresh_public_rooms(move || c.borrow_mut().refresh_public_rooms());
-        }
-        {
-            let c = Rc::clone(controller);
-            app.on_disconnect_friend_room_clicked(move || c.borrow_mut().disconnect_friend_room());
-        }
-        {
-            let c = Rc::clone(controller);
-            app.on_join_own_room_clicked(move || c.borrow_mut().join_own_room());
-        }
-        {
-            let c = Rc::clone(controller);
-            app.on_cancel_room_invite_clicked(move || c.borrow_mut().cancel_friend_invite());
         }
         {
             let controller = Rc::clone(controller);
@@ -581,60 +488,7 @@ impl AppController {
                 controller.borrow_mut().request_fixed_room(fixed_room::RoomAction::Stop);
             });
         }
-        {
-            let controller = Rc::clone(controller);
-            app.on_vnt_start_clicked(move || {
-                controller.borrow_mut().start_vnt();
-            });
-        }
-        {
-            let controller = Rc::clone(controller);
-            app.on_vnt_stop_clicked(move || {
-                controller.borrow_mut().stop_vnt();
-            });
-        }
-        {
-            let controller = Rc::clone(controller);
-            app.on_vnt_refresh_clicked(move || {
-                controller.borrow_mut().refresh_vnt_status_hint();
-            });
-        }
-        {
-            let controller = Rc::clone(controller);
-            app.on_vnt_add_server_clicked(move |address| {
-                controller
-                    .borrow_mut()
-                    .add_vnt_server_option(address.to_string());
-            });
-        }
-        {
-            let controller = Rc::clone(controller);
-            app.on_vnt_join_peer_clicked(move |address| {
-                controller
-                    .borrow_mut()
-                    .join_vnt_room_peer(address.as_str());
-            });
-        }
-        {
-            let controller = Rc::clone(controller);
-            app.on_vnt_host_selected(move |address| {
-                controller
-                    .borrow_mut()
-                    .select_vnt_mapping_host(address.to_string());
-            });
-        }
-        {
-            let controller = Rc::clone(controller);
-            app.on_vnt_host_cancelled(move || {
-                controller.borrow_mut().cancel_vnt_host_selection();
-            });
-        }
-        {
-            let controller = Rc::clone(controller);
-            app.on_vnt_settings_changed(move || {
-                controller.borrow_mut().save_app_prefs();
-            });
-        }
+        Self::bind_steam(controller);
         {
             let controller = Rc::clone(controller);
             app.on_drive_toggled(move |index, checked| {
@@ -721,9 +575,7 @@ impl AppController {
         // 因为 Slint UI 对象不是 Send，所以工作线程只入队消息；
         // 该定时器在 UI 线程应用这些消息。
         log_timer.start(TimerMode::Repeated, Duration::from_millis(100), move || {
-            let mut controller = log_controller.borrow_mut();
-            controller.drain_messages();
-            controller.check_friend_timeout();
+            log_controller.borrow_mut().drain_messages();
         });
         std::mem::forget(log_timer);
 
@@ -738,15 +590,6 @@ impl AppController {
             }
         });
         std::mem::forget(pulse_timer);
-
-        let counter = Rc::clone(controller);
-        let count_timer = Timer::default();
-        count_timer.start(TimerMode::Repeated, Duration::from_secs(3), move || {
-            let mut app = counter.borrow_mut();
-            app.refresh_room_counts();
-            app.tick_public_rooms();
-        });
-        std::mem::forget(count_timer);
     }
 
     /// 执行初始自动识别和服务器列表刷新。
@@ -756,7 +599,6 @@ impl AppController {
     }
 
     pub(super) fn on_page_changed(&mut self, page: i32) {
-        if page != 3 { self.invite_auto_route = None; }
         if self.ui.get_busy() {
             let locked_page = self.active_page.load(Ordering::Relaxed);
             if page != locked_page {
@@ -769,7 +611,6 @@ impl AppController {
             self.ui.set_page(0);
             return;
         }
-        if page != 2 && self.ui.get_friend_room_working() { self.disconnect_friend_room(); }
 
         self.ui.set_feedback_copied(false);
         self.active_page.store(page, Ordering::Relaxed);
@@ -777,16 +618,8 @@ impl AppController {
         if page == 1 {
             self.refresh_port_rows_once();
         }
-        if page == 2 {
-            self.ui.set_room_host_players(-1);
-            self.ui.set_room_client_players(-1);
-            self.refresh_room_counts();
-            self.start_refresh_servers();
-            self.refresh_public_rooms();
-        }
-        if page == 3 {
-            self.refresh_vnt_status_hint();
-        }
+
+
     }
 
     fn refresh_port_rows_once(&self) {
@@ -803,9 +636,7 @@ impl AppController {
     /// 在 UI 退出前停止后台会话。
     pub(super) fn shutdown(&mut self) {
         self.save_app_prefs();
-        self.friend_room = None;
-        if let Some(session) = self.vnt_session.as_mut() {
-            session.stop();
-        }
+        if let Some(worker) = self.steam.take() { worker.stop_and_join(); }
+        if let Some(worker) = self.listener.take() { worker.stop_and_join(); }
     }
 }

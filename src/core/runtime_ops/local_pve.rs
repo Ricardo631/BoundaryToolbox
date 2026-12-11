@@ -75,6 +75,10 @@ impl Plan {
     }
 
     pub(in crate::core::runtime_ops) fn read_dir(dir: &Path) -> Result<Self> {
+        Self::read_mode_dir(dir, None)
+    }
+
+    pub(super) fn read_mode_dir(dir: &Path, pvp: Option<&str>) -> Result<Self> {
         let path = dir.join("serverconfig.json");
         // 启动器在文件无效时会自行创建默认配置。在它读完前禁止替换或改写本文件。
         let mut file = OpenOptions::new()
@@ -93,7 +97,7 @@ impl Plan {
                     )
                 })?;
         ensure!(
-            config.mode == "pve",
+            config.mode == if pvp.is_some() { "pvp" } else { "pve" },
             "所选配置 mode 不是小写 pve，原房间配置未更改：{}",
             path.display()
         );
@@ -107,11 +111,15 @@ impl Plan {
             !map.is_empty() && !map.chars().any(char::is_whitespace),
             "PvE 地图配置无效"
         );
-        let difficulty = config.difficulty.as_deref().unwrap_or("normal");
+        let difficulty = if pvp.is_some() {"normal"} else {config.difficulty.as_deref().unwrap_or("normal")};
         let difficulty_index = DIFFICULTIES.iter().position(|(key, _)| *key == difficulty)
             .with_context(|| format!("无法核对 PvE 难度：{difficulty}"))?;
-        let mode_id = DIFFICULTIES[difficulty_index].1.to_owned();
-        let class = format!("BP_PBGameMode_{mode_id}");
+        let mode_id = pvp.unwrap_or(DIFFICULTIES[difficulty_index].1).to_owned();
+        let class = match pvp {
+            Some("Purge" | "Rush" | "CapFlag" | "Conquest") => format!("PBGameMode_{mode_id}_BP"),
+            Some(_) => bail!("未核实的 PvP 模式"),
+            None => format!("BP_PBGameMode_{mode_id}"),
+        };
         Ok(Self {
             dir: dir.to_owned(),
             _config: file,
@@ -125,11 +133,15 @@ impl Plan {
     }
 
     // 文件句柄的独占共享模式覆盖准备和整场存续期，同一房间不能被两个工具箱同时启动。
+    fn launch_key(&self) -> &str {
+        if self.mode_id.starts_with("Rush_PVE_") { DIFFICULTIES[self.difficulty_index].0 } else { &self.mode_id }
+    }
+
     pub(super) fn use_local_archive_host(&mut self, files: &LaunchFiles) -> Result<()> {
         use std::os::windows::fs::MetadataExt;
         use windows::Win32::Storage::FileSystem::FILE_FLAG_OPEN_REPARSE_POINT;
         let target = files.game_exe.parent().context("缺少游戏目录")?.canonicalize()?;
-        let expected = target.join(format!("BRT-Auto-{}-{}-{}", DIFFICULTIES[self.difficulty_index].0, self.map, self.port()));
+        let expected = target.join(format!("BRT-Auto-{}-{}-{}", self.launch_key(), self.map, self.port()));
         ensure!(self.dir.canonicalize()? == expected, "只允许在本次自动 PvE 房间使用本地档案");
         let lock = OpenOptions::new().read(true).write(true).share_mode(0)
             .create(true).truncate(false).custom_flags(FILE_FLAG_OPEN_REPARSE_POINT.0)
@@ -209,7 +221,7 @@ impl Plan {
         if self.managed_host.is_some() {
             command.env_remove("NODE_PATH").env_remove("NODE_OPTIONS")
                 .args(["--no-global-search-paths", "-e", include_str!("../../../integrations/fixed-server/local-pve-host.cjs"), "--"])
-                .arg(&self.map).arg(DIFFICULTIES[self.difficulty_index].0)
+                .arg(&self.map).arg(self.launch_key())
                 .arg(self.port().to_string()).arg(crate::core::LOCAL_LOGIC_SERVER_URL)
                 .stdin(Stdio::piped());
         } else {
@@ -231,7 +243,7 @@ impl Plan {
             &logs,
             Duration::from_secs(90),
             || { check()?; Ok(child.try_wait()?.is_none()) },
-            |pid| owns_room(&files.game_exe, wrapper, pid, self.endpoint.port(), self.managed_host.is_some()),
+            |pid| owns_room(&files.game_exe, wrapper, pid, self.endpoint.port()),
             lobby,
         ));
         let (pid, round) = match result {
@@ -303,10 +315,6 @@ enum Binding {
 }
 
 fn udp_binding(port: u16, expected: Option<u32>) -> Result<Binding> {
-    check_udp_binding(port, expected, false)
-}
-
-fn check_udp_binding(port: u16, expected: Option<u32>, local_only: bool) -> Result<Binding> {
     let mut any = false;
     let mut loopback = false;
     for row in get_sockets_info(
@@ -320,7 +328,6 @@ fn check_udp_binding(port: u16, expected: Option<u32>, local_only: bool) -> Resu
             continue;
         }
         any = true;
-        if local_only && !udp.local_addr.is_loopback() { return Ok(Binding::Other); }
         if row.associated_pids.is_empty()
             || !row.associated_pids.iter().all(|pid| Some(*pid) == expected)
         {
@@ -337,7 +344,7 @@ fn check_udp_binding(port: u16, expected: Option<u32>, local_only: bool) -> Resu
     })
 }
 
-fn owns_room(game: &Path, wrapper: u32, child: u32, port: u16, local_only: bool) -> Result<bool> {
+fn owns_room(game: &Path, wrapper: u32, child: u32, port: u16) -> Result<bool> {
     let pid = Pid::from_u32(child);
     let mut system = System::new();
     system.refresh_processes_specifics(
@@ -350,7 +357,7 @@ fn owns_room(game: &Path, wrapper: u32, child: u32, port: u16, local_only: bool)
             && p.exe()
                 .is_some_and(|exe| path_match_key(exe) == path_match_key(game))
     });
-    Ok(owned && check_udp_binding(port, Some(child), local_only)? == Binding::Ours)
+    Ok(owned && udp_binding(port, Some(child))? == Binding::Ours)
 }
 
 // CLI 会将 stdout 重定向到 CONOUT$。只认本次启动后原生日志中新写入的完整行。
@@ -455,6 +462,8 @@ impl RoundLog {
         line == "[SERVER_LIFECYCLE] match_end_detected"
             || line.starts_with("[SERVER_LIFECYCLE] match_end_detected reason=")
     }
+
+    pub(in crate::core::runtime_ops) fn ended(&mut self) -> bool { self.started(); self.closed }
 
     pub(super) fn started(&mut self) -> bool {
         if self.closed {

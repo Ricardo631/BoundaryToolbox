@@ -10,11 +10,8 @@
 推荐开发目录结构：
 
 ```text
-C:\BrtWork\SDK\rust-boundary-tool-box
-C:\BrtWork\SDK\PVE一键启动包\边境
 ```
 
-其中 `C:\BrtWork\SDK\PVE一键启动包\边境` 是本地私有载荷目录，正式构建时通过 `BOUNDARY_PAYLOAD_ROOT` 指向它。
 
 ## 构建模式
 
@@ -30,14 +27,12 @@ cargo test --all-targets
 ### 带 payload 的本地构建
 
 ```powershell
-$env:BOUNDARY_PAYLOAD_ROOT='C:\BrtWork\SDK\PVE一键启动包\边境'
 cargo build
 ```
 
 ### 发布构建
 
 ```powershell
-$env:BOUNDARY_PAYLOAD_ROOT='C:\BrtWork\SDK\PVE一键启动包\边境'
 cargo build --release
 ```
 
@@ -53,14 +48,11 @@ payload root not found; building source-only executable with empty embedded payl
 
 ```powershell
 cargo fmt --check
-$env:BOUNDARY_PAYLOAD_ROOT='C:\BrtWork\SDK\PVE一键启动包\边境'; cargo test --all-targets
-$env:BOUNDARY_PAYLOAD_ROOT='C:\BrtWork\SDK\PVE一键启动包\边境'; cargo clippy --all-targets -- -D warnings
 ```
 
 涉及发布或安装流程时再跑：
 
 ```powershell
-$env:BOUNDARY_PAYLOAD_ROOT='C:\BrtWork\SDK\PVE一键启动包\边境'; cargo build --release
 ```
 
 ## 开发约束

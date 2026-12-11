@@ -5,10 +5,6 @@ use super::*;
 impl AppController {
     /// 统一处理窗口关闭请求；返回 true 表示可以立即关闭窗口。
     pub(super) fn request_window_close(&mut self) -> bool {
-        if self.fixed_room_start.is_some() {
-            self.request_fixed_room(fixed_room::RoomAction::Stop);
-            return false; // 等待自己的后台启动器完成清理，随后可正常关闭。
-        }
         if let Some(text) = self.running_game_close_warning_text() {
             self.show_confirm_dialog(
                 self.tr("游戏仍在运行", "Game Still Running", "ゲーム実行中"),
@@ -19,8 +15,6 @@ impl AppController {
             );
             return false;
         }
-        self.disconnect_friend_room();
-        self.close_friend_host();
         true
     }
 
@@ -28,14 +22,14 @@ impl AppController {
     pub(super) fn close_window_now(&mut self) {
         self.hide_app_dialog();
         self.stop_background.store(true, Ordering::Relaxed);
-        self.disconnect_friend_room();
-        self.close_friend_host();
-        self.clear_public_listing();
         let _ = self.ui.hide();
     }
 
     /// 只在当前目标目录下检测到游戏进程时生成提醒文本，避免误判其它安装目录。
     fn running_game_close_warning_text(&mut self) -> Option<String> {
+        if self.steam.is_some() {
+            return Some(self.tr("关闭工具箱将退出 Steam 房间并停止本次创建的专服；不会关闭游戏客户端。", "Closing will leave the Steam lobby and stop its managed server, not the game client.", "終了すると Steam ルームと今回の専用サーバーを停止します。ゲームは終了しません。").to_string());
+        }
         let target = self.current_target.clone()?;
         match self.core.collect_runtime_processes(&target) {
             Ok(snapshot) if !snapshot.game.is_empty() => {

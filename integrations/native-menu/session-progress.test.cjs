@@ -9,7 +9,7 @@ const { createMenuSession } = require('./session-progress.cjs');
 const { sessions } = require('./menu-trace.cjs');
 
 const base = process.env.BOUNDARY_META_SNAPSHOT ||
-  'C:/BrtWork/SDK/sdk-fixture/validation-server';
+  'fixtures/external/bianjingyouxiqidong/.codex-repair-20261114-loadout/validation-server';
 const table = () => require(path.join(base, 'game/definitions/DT_GameModeDefinition.json'));
 const owner = 'fixture_owner';
 const testSession = (local = true) => createMenuSession(table, local, () => {});
@@ -64,7 +64,7 @@ test('overlapping starts and late replies cannot attach a ticket or a found stat
 
 test('menu asset declares a local enum parameter; the release schema exposes no query response field', () => {
   const ui = process.env.BOUNDARY_UI_PROPERTIES ||
-    'C:/BrtWork/Assets/exports/ui-current/properties/ProjectBoundary/Content/UI';
+    'fixtures/external/ProjectBoundary/Content/UI';
   const menu = JSON.parse(fs.readFileSync(path.join(ui, 'MainMenu/UMG_Assignment.json'), 'utf8'));
   const event = menu.find(o => o.Type === 'Function' && o.Name === 'K2_OnMatchmakingStatusChange');
   assert.equal(event.SuperStruct.ObjectPath, '/Script/ProjectBoundary');

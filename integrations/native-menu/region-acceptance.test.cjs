@@ -11,9 +11,9 @@ const { regionTrace } = require('./menu-trace.cjs');
 const { readAddressTable, compareKeys } = require('./region-keys.cjs');
 
 const ui = process.env.BOUNDARY_UI_PROPERTIES ||
-  'C:/BrtWork/Assets/exports/ui-current/properties/ProjectBoundary/Content/UI';
+  'fixtures/external/ProjectBoundary/Content/UI';
 const confirm = 'Menu_V2/Widgets/ConfirmPage/';
-const serviceRoot = process.env.BOUNDARY_META_SNAPSHOT || 'C:/BrtWork/SDK/sdk-fixture/validation-server';
+const serviceRoot = process.env.BOUNDARY_META_SNAPSHOT || 'fixtures/external/bianjingyouxiqidong/.codex-repair-20261114-loadout/validation-server';
 function historicalSource() {
   const bytes = fs.readFileSync(path.join(serviceRoot, 'index.js'));
   assert.equal(crypto.createHash('sha256').update(bytes).digest('hex'), '3961c933f8a3396fb01d9bb7e190db2312ce5a4c2320ea78348aed84df5ce10d');
@@ -126,7 +126,7 @@ test('the published Start request carries selected IDs separately from the retur
 
 test('the preview RPC name matches the retail address table row and its discovery ID does not', () => {
   const pkg = 'ProjectBoundary/Content/GameData/CSVConfig/Matchmaking/DT_MatchmakingRegionAddress';
-  const file = process.env.BOUNDARY_REGION_TABLE || 'C:/BrtWork/Assets/exports/tables/' + pkg + '.json';
+  const file = process.env.BOUNDARY_REGION_TABLE || 'fixtures/external/exports/tables/' + pkg + '.json';
   const output = execFileSync(process.execPath, [path.join(__dirname, 'region-keys.cjs'), file,
     path.join(__dirname, 'evidence/20261121-preview-region-reply.json')], { encoding: 'utf8', windowsHide: true });
   const result = JSON.parse(output);

@@ -41,18 +41,6 @@ pub(in crate::core) fn coop_choice(
     Ok((difficulty, map))
 }
 
-pub(in crate::core::runtime_ops) fn selected_slot(files: &LaunchFiles, mode: &str, selected: &str) -> Result<u64> {
-    menu_maps(&read_map_table(files)?, mode)?.iter().position(|m| m == selected)
-        .map(|i| i as u64).context("下一局的地图与模式不兼容")
-}
-
-pub(in crate::core) fn party_difficulty(files: &LaunchFiles, mode: &str, selected: &str) -> Result<&'static str> {
-    let data = read_map_table(files)?;
-    let index = menu_maps(&data, mode)?.iter().position(|m| m == selected)
-        .context("组队选择的地图与模式不兼容")?;
-    Ok(rotation(&data, mode, index as u64)?.0)
-}
-
 pub(in crate::core) fn config(difficulty: &str, map: &str, port: u16) -> serde_json::Value {
     serde_json::json!({"mode":"pve", "difficulty":difficulty, "map":map, "offline":true,
         "port":port, "externalPort":port, "serverName":"BRT", "serverRegion":"LOCAL"})
@@ -77,17 +65,35 @@ pub(in crate::core::runtime_ops) fn stage(
     mode: &str,
     turn: u64,
 ) -> Result<(LaunchFiles, Plan)> {
-    let (difficulty, map, slot) = rotation(&read_map_table(files)?, mode, turn)?;
+    stage_options(files, mode, turn, None, None, false)
+}
+
+pub(in crate::core::runtime_ops) fn stage_options(
+    files: &LaunchFiles, mode: &str, turn: u64, game_port: Option<u16>, requested_map: Option<&str>, shared: bool
+) -> Result<(LaunchFiles, Plan)> {
+    let table = read_map_table(files)?;
+    let pvp = shared && matches!(mode, "Purge" | "Rush" | "CapFlag" | "Conquest");
+    let (difficulty, mut map, slot) = if pvp {
+        let maps = menu_maps(&table, mode)?;
+        (mode, maps[(turn % maps.len() as u64) as usize].clone(), 50)
+    } else { rotation(&table, mode, turn)? };
+    if let Some(selected) = requested_map {
+        ensure!(menu_maps(&table, mode)?.iter().any(|m| m == selected), "所选模式不支持指定地图");
+        map = selected.to_owned();
+    }
+    ensure!(matches!(map.as_str(), "Warehouse"|"OSS"|"MiniFarm"|"CircularX"|"DataCenter"|"RelayStation"|"Oriolus"|"GangesRiver"), "未知地图");
+    ensure!(game_port.is_none_or(|p| p >= 1024 && ![6969,8000,9000,9001].contains(&p)), "不可用的游戏端口");
     let target = files.game_exe.parent().context("缺少游戏目录")?;
-    for offset in 0..8 {
-        let port = 19770 + slot as u16 + offset * 64;
+    for offset in 0..if game_port.is_some() {1} else {8} {
+        let port = game_port.unwrap_or(19770 + slot as u16 + offset * 64);
         if udp_binding(port, None)? != Binding::Free {
             continue;
         }
         let dir = target.join(format!("BRT-Auto-{difficulty}-{map}-{port}"));
         room_dir(&dir)?;
         let path = dir.join("serverconfig.json");
-        let expected = config(difficulty, &map, port);
+        let mut expected = config(difficulty, &map, port);
+        if pvp { expected["mode"]="pvp".into(); expected["playlist"]=mode.into(); }
         match File::create_new(&path) {
             Ok(mut f) => f.write_all(&serde_json::to_vec_pretty(&expected)?)?,
             Err(e) if e.kind() == ErrorKind::AlreadyExists => {
@@ -106,7 +112,8 @@ pub(in crate::core::runtime_ops) fn stage(
             }
             Err(e) => return Err(e.into()),
         }
-        let plan = Plan::read_dir(&dir)?;
+        let mut plan = Plan::read_mode_dir(&dir, pvp.then_some(mode))?;
+        if shared { plan.use_local_archive_host(files)?; }
         return Ok((files.clone(), plan));
     }
     anyhow::bail!("本机自动人机的游戏端口均被占用")

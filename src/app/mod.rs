@@ -1,13 +1,11 @@
 //! Slint 应用控制器、UI 模型和后台任务调度。
 
 use crate::core;
-use crate::vnt_platform;
-use crate::{AppWindow, DriveRow, PortRow, ProxyRow, ServerRow, VntPeerRow, VntServerRow};
+use crate::{AppWindow, DriveRow, PortRow, ProxyRow};
 
 use std::cell::RefCell;
 use std::fs::{self, File, OpenOptions};
 use std::io::Write;
-use std::net::Ipv4Addr;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::sync::atomic::{AtomicBool, AtomicI32, Ordering};
@@ -26,7 +24,6 @@ use crate::core::{
     PortConflict, PortStatusRow as CorePortStatusRow, SystemCheckReport,
     format_port_conflicts,
 };
-use crate::vnt_platform::{VntEvent, VntLaunchOptions, VntSession};
 
 mod actions;
 #[cfg(test)]
@@ -38,52 +35,46 @@ mod diagnostics;
 mod dialogs;
 mod drive_scan;
 mod fixed_room;
-mod friend_invite;
-pub(crate) fn public_invite(link: &str) -> bool {
-    matches!(friend_invite::Invite::parse(link), Some(friend_invite::Invite::Friend{..}))
-}
-mod public_rooms;
-mod friend_room;
+mod steam_link;
+mod steam_controller;
+mod steam_instance;
+mod settings_actions;
 mod font;
 mod i18n;
 mod logging;
 mod messages;
 mod prefs;
 mod proxy_list;
-mod server_list;
 mod servers;
 mod system_checks;
 mod target;
 mod tutorial;
 mod update;
 mod updates;
-mod vnt_controller;
-mod vnt_rows;
 mod window;
 
 use background::spawn_port_thread;
-const UPSTREAM_SELF_UPDATE: bool = false;
 use diagnostics::{
     format_process_detection_message, runtime_snapshot_has_any, summarize_runtime_processes,
 };
 use dialogs::estimate_dialog_text_lines;
-use prefs::{AppPrefs, VntPrefs};
+use prefs::AppPrefs;
 use proxy_list::{
     AUTO_SELECT_PROXY_URL, GithubProxyOption, fastest_github_proxy_url, initial_github_proxy_rows,
     is_auto_select_github_proxy_url, proxy_options_to_rows,
 };
-use server_list::{RemoteServer, fetch_servers, server_placeholder_row, server_to_row};
 use update::{
     UpdateCheckResult, check_latest_release, download_release_asset,
     schedule_self_replace_and_restart, update_dialog_text, update_status_text,
 };
-use vnt_rows::{
-    apply_vnt_idle_to_ui, localized_vnt_idle_snapshot, vnt_peer_to_row, vnt_placeholder_rows,
-    vnt_server_placeholder_rows, vnt_server_to_row,
-};
+
 
 pub(crate) fn run() -> Result<()> {
     logging::install_log_filter();
+    let invite = steam_instance::launch_invite(&std::env::args_os().skip(1).collect::<Vec<_>>())?;
+    let lock_path = PathBuf::from(std::env::var_os("LOCALAPPDATA").ok_or_else(|| anyhow::anyhow!("缺少 LOCALAPPDATA"))?)
+        .join("BoundaryToolbox/ipc/instance.lock");
+    let Some(instance) = steam_instance::Instance::open(&lock_path,invite)? else { return Ok(()) };
     let app = AppWindow::new()?;
     window::apply_adaptive_window_geometry(&app);
     let controller = AppController::new(app)?;
@@ -103,9 +94,14 @@ pub(crate) fn run() -> Result<()> {
     }
     let ui = controller.borrow().ui.clone_strong();
     let stop_background = controller.borrow().stop_background.clone();
-    ui.run()?;
+    let ipc = instance.serve(controller.borrow().tx.clone(),stop_background.clone());
+    if let Some(id)=invite {controller.borrow_mut().steam_join_requested(id,"Steam 启动参数");}
+    controller.borrow_mut().start_steam_listener();
+    let run_result=ui.run();
     stop_background.store(true, Ordering::Relaxed);
     controller.borrow_mut().shutdown();
+    let _=ipc.join();
+    run_result?;
     Ok(())
 }
 
@@ -113,9 +109,12 @@ pub(crate) fn run() -> Result<()> {
 #[derive(Debug, Clone)]
 enum AppMessage {
     Log(String),
+    SteamReady { lobby: String, local_ip: String, host_ip: String, endpoint: String },
+    SteamEnded(String),
+    SteamJoinRequested(u64, String),
+    SteamNotice(String),
+    SteamFriends(Vec<String>),
     PortRows(Vec<CorePortStatusRow>),
-    ServerRows(Vec<RemoteServer>),
-    ServerRowsFailed(String),
     FixedRoomFinished {
         target: PathBuf,
         port: u16,
@@ -136,16 +135,12 @@ enum AppMessage {
         error: String,
         automatic: bool,
     },
+    UpdatePrepared { stage: PathBuf, tag: String },
     UpdateRestartScheduled {
         tag: String,
     },
     UpdateDownloadFailed(String),
     SystemCheckFinished(SystemCheckReport),
-    VntEvent(VntEvent),
-    FriendRoomEvent(uuid::Uuid, VntEvent),
-    PublicListing(uuid::Uuid, Result<(), String>),
-    PublicRows(PathBuf, Result<Vec<crate::steam_directory::Room>, String>),
-    RoomCounts { target: PathBuf, hosted: Option<(PathBuf, u16)>, host: Option<u8>, client: Option<u8> },
     InstallProgress(InstallProgress),
     ActionFinished {
         title: String,
@@ -197,27 +192,18 @@ struct AppController {
     port_target: Arc<RwLock<Option<PathBuf>>>,
     session_log_file: File,
     current_target: Option<PathBuf>,
+    steam: Option<steam_controller::Worker>,
+    listener: Option<steam_controller::Worker>,
     active_fixed_room: Option<(PathBuf, u16)>,
-    reading_room_counts: bool,
-    fixed_room_start: Option<Arc<core::fixed_host::StartAttempt>>,
     // Slint 列表模型在启动时创建一次，后续原地更新，避免 ListView 绑定被替换。
     drive_model: Rc<VecModel<DriveRow>>,
     port_model: Rc<VecModel<PortRow>>,
-    server_model: Rc<VecModel<ServerRow>>,
     github_proxy_model: Rc<VecModel<ProxyRow>>,
-    vnt_server_option_model: Rc<VecModel<SharedString>>,
-    vnt_server_model: Rc<VecModel<VntServerRow>>,
-    vnt_peer_model: Rc<VecModel<VntPeerRow>>,
-    vnt_session: Option<VntSession>,
-    friend_room: Option<friend_room::FriendSession>,
-    public_rooms: public_rooms::DirectoryState,
-    vnt_host_selection_pending: bool,
-    invite_auto_route: Option<(std::net::SocketAddrV4, std::time::Instant)>,
-    vnt_restart_after_stop: Option<VntLaunchOptions>,
     system_report: Option<SystemCheckReport>,
     app_prefs: AppPrefs,
     is_admin: bool,
     install_cancel: Option<InstallCancelToken>,
     auto_select_github_proxy_after_refresh: bool,
+    available_update: Option<UpdateCheckResult>,
     pending_dialog_action: PendingDialogAction,
 }

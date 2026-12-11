@@ -2,9 +2,7 @@
 
 ## 角色更新的内层状态码
 
-11 月 14 日记录把角色 V2 请求生成器、响应解析器和完成回调定位在同一任务虚表。外层成功且解析成功时，解析器置成功标记、复制内层状态，最后置完成标记。回调在普通委托分派槽读取这个状态，遇到零写为 404，再向装备 API 转发。该函数只检查状态本身。任务槽与 UE 的完成队列顺序相符，11 月记录保留了函数和虚表，具体玩家会话的调用次序仍属静态推断。请求类型 · 任务虚表 · 复制内层状态 · 委托分派 · [Epic 完成队列顺序](https://dev.epicgames.com/documentation/unreal-engine/API/Plugins/OnlineSubsystem/FOnlineAsyncTaskManager)
 
-装备处理器收到 200 时更新本地角色数据、发出成功事件，收到 404 时映射到 UI 错误 4。社区已有内层零进入换枪错误 4、换配件回调正常的客户端记录。托管服务本次仅调整角色提交成功的内层码，角色拒绝为 1，外层通信成功为 0，配件成功为 0。处理器分支 · 社区客户端对照 · [托管服务](./native-equip-appearance.patch:91)
 
 合成 Sniper 副武器重放在旧版 19.20.21 读到内层 0，按新契约断言时复现失败。修订版 V0.8.4 托管入口 SHA-256 为 `96a690fea8ee6bdc8bcbc096ca4895857f3da18ee909c9fdd2fee979a92b5af2`，四次莫辛写入均回 200，同会话和重启的 RPC、整档及逐角色 REST 均读回莫辛。三个受支持来源均通过提交与拒绝断言。玩家界面验收仍待实际画面。[Mosin 回归](./sniper-secondary.cjs) · [拒绝与磁盘校验](./native-equip.cjs) · [集成测试](../profile-runtime/verify.cjs)
 
@@ -34,9 +32,7 @@
 | PROBE 保存臂章、头饰 | 两个字段均为空 | `SkinConfig.SpecialSlot=ABGNoEntry`、`Ornament=HOGoatHorn`，可单独卸下 |
 | PEACE 换非默认服装，随后明确清空涂装 | 服装已保存，旧涂装重新出现 | 保留 `PEACE_TIGER`，涂装为空 |
 
-历史大厅日志在第 150、154、158 行记录了 `op=10, PROBE, HOGoatHorn`，服务三次记为忽略。第 162 行提交角色金色涂装，第 197 行回包同时含该涂装和该枪的 `WO-SUN`。较早的会话有 `op=2, PEACE_RU-SVD` 及 `PEACE_GSW-DMR`。公开服务源把 `op=1/2` 分别映射至主、副武器，把 `op=7`、`9`、`10` 分别映射至服装/涂装、臂章、头饰。基础武器 ID 的故障来自按发行定义构造的 A/B 复现。玩家最近一次换枪使用的具体 ID 仍待同一点击的日志核对。[头饰记录](../../target/player-preview/orbital_profile/login-server.log:150) · [原会话回读](../../target/player-preview/orbital_profile/login-server.log:197) · 历史换枪 · [公开槽位与回包](https://github.com/STanJK/ProjectRebound/blob/74c68ac3e6007c36248c442a281c2b7b831cc53a/Metaserver/index.js#L387-L425)
 
-武器 ID 用所选角色的 `WeaponScope` 和 `DT_RawItemType` 重定向表取唯一匹配。逐枪档案和主副槽使用同一个角色装备 ID。角色服装保留明确设置和省略字段的区别，兼容已公布的旧款 `PEACE_TOK-DOS-01` 原色组合。角色和枪各自保存外观。被拒绝的装备请求返回非零，合成档案字节保持一致。对于旧档的同枪基础键和精确角色键，回读优先使用精确键。基础武器与角色映射 · [独立读方协议](./native-read.proto)
 
 已通过三个托管来源的正常 HTTP 登录和 TCP 档案读写，覆盖 V0.8.4、独立 MetaServer `007850d0` 和本机 `3961c933`。回归用合成账号、临时回环端口，比较六个角色、两把枪、两个账号、新会话、服务重启和磁盘字节。图形验收还需在同一次军械库操作关联界面选择、档案应答及进局后角色实际佩戴和持有的物品。[运行结果](./native-equip-proof.json) · [原生装备回归](./native-equip.cjs)
 
@@ -45,7 +41,6 @@
 从仓库根目录运行以下命令。最后一个参数是已有源码、定义及依赖的只读来源，脚本只在临时副本写入。可用 `PROFILE_TEST_RELEASE`、`PROFILE_TEST_MAIN` 和 `PROFILE_TEST_MAIN_MODULES` 指定同版本的本地测试输入。
 
 ```powershell
-$source = 'C:/BrtWork/SteamLibrary/steamapps/common/Boundary/ProjectBoundary/Binaries/Win64/BoundaryMetaServer-main'
 node integrations/loadout/fixture-kit.cjs
 node integrations/loadout/native-equip.cjs $source
 node integrations/loadout/native-lobby.cjs $source
@@ -54,7 +49,6 @@ node integrations/loadout/verify.cjs $source
 
 ## 2026-11-20 存储投影
 
-2026-11-20，使用游戏自带的 Node.js v24.22.1，在临时档案端副本上完成 HTTP、TCP RPC、磁盘和服务重启回归。正式目录只用于读取服务代码、定义、协议和依赖，状态为 `ready`。改动及实测记录均位于 `C:/BrtWork/BRT/integrations/loadout/`。完整输出见 [verification.json](./verification.json)。
 
 ## 复现
 
@@ -68,7 +62,6 @@ node integrations/loadout/verify.cjs $source
 | 游戏卸左换右后，原版角色档案 | None / ATK-HE | None / ATK-HE |
 | 同时读取 REST 的左 / 右挂载 | ATK-HE / TAC-EMP | None / ATK-HE |
 
-原版装备 RPC 把主副武器和左右挂点分别写入角色槽位，把配件按武器 ID 写入 protobuf 档案。REST 却把结构化快照原样返回，并从 `weaponConfigs` 的键顺序推断主副武器。REST 写入的配件也只停留在快照。问题覆盖两个方向。正式端入口可在 index.js 和 loadoutStore.js 核对。
 
 修正后的服务用已装备槽位和逐枪档案生成角色与整档 REST 视图。REST 局部写入会合并指定配件槽，校验角色和配件定义，保留其他武器、挂点和角色快照字段。单独改装一把备用武器时保留已装备的主副武器。仅在新档首次收到旧格式且只靠多把武器的键表示顺序时，沿用旧格式的主副推断。旧结构化档案在加载时补齐内存中的逐枪索引，第一次显式保存才落盘。安装和回滚只替换服务端 `game/loadoutStore.js`。实现见 [projection.cjs](./projection.cjs) 和 [deploy.cjs](./deploy.cjs)。
 
@@ -77,8 +70,6 @@ node integrations/loadout/verify.cjs $source
 以下 PowerShell 命令可从任意目录执行。工具箱可以直接用参数数组启动同一个 Node 进程，并解析标准输出中的 JSON。
 
 ```powershell
-$integration = 'C:/BrtWork/BRT/integrations/loadout'
-$win64 = 'C:/BrtWork/SteamLibrary/steamapps/common/Boundary/ProjectBoundary/Binaries/Win64'
 $server = Join-Path $win64 'BoundaryMetaServer-main'
 $node = Join-Path $win64 'nodejs/node.exe'
 & $node "$integration/deploy.cjs" status $server
@@ -112,5 +103,4 @@ $node = Join-Path $win64 'nodejs/node.exe'
 - [verify.cjs](./verify.cjs) 对同一组输入分别运行基线与修正版。7 项跨接口断言在基线全部复现偏差，在修正版全部通过。临时服务仅复制白名单代码和游戏定义，在新目录写入两个合成玩家的档案，完成后关闭子进程并清理目录。
 - 测试通过 `/connectServer` 获得服务签发的测试会话，再调用 `UpdateRoleArchiveV2`（主、副、左、右）、`UpdateWeaponArchiveV2` 和 `GetPlayerArchiveV2`。响应由[独立读方协议](./native-read.proto)解码。角色 REST 和整档 REST 均与原版读回核对。
 - 重启服务并重新登录后，原版 RPC 与两条 REST 响应和重启前一致。还核对了另一位玩家写入隔离、错误槽位导致整次请求撤销、旧快照重新装备仍保留配件、只读前后磁盘字节相同、重复安装和回滚，以及遇到第三方代码变动时保留该文件。复跑时加 `--receipt` 可在本目录刷新验证 JSON。
-- 进局侧可静态追踪到角色预选装备刷新和包含两把武器及左右挂载的角色配置。实际运行验证止于档案端应答。游戏内界面、进局首次出生和重生后的实际装备仍待图形验收。对应数据结构见 ProjectBoundary_structs.hpp。
 - 图形验收使用独立测试身份。在军械库设定主副武器和不同配件，卸下左侧并更换右侧，退出军械库再进入。随后进入对局，逐项比对主副武器、两组配件及左右挂载，再重生一次复核。

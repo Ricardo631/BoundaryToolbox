@@ -30,22 +30,7 @@ struct FVector { float X=0, Y=0, Z=0; };
 struct FVector2D { float X=0,Y=0; };
 struct FString { explicit FString(const wchar_t*) {} std::wstring ToWString() const { return {}; } };
 struct APBPlayerState : UObject { int team{}; int GetTeamId() const {return team;} };
-struct APBGameState;
-struct AActor : UObject { bool bHidden=false; APBGameState* worldState{}; };
-struct APBSupplyPoint : AActor {
-    static int StaticClass(){return 109;} bool IsA(int cls) const override {return cls==StaticClass();}
-};
 struct APBCharacter;
-struct UMarkWidget_C;
-struct UPBDynamicMarkableComponent;
-struct AMarkActor_C : AActor {
-    UMarkWidget_C* MarkWidget{};
-    static int StaticClass(){return 114;} bool IsA(int cls) const override {return cls==StaticClass();}
-    struct {
-        AActor* MarkOwner_3_DD6BB39548A6E38B8E9D27BD82A51719{};
-        AActor* MarkTarget_5_1C9EF1EB484D46D6C0CF7BA74F365E89{};
-    } MarkResult;
-};
 struct APlayerController : UObject {
     APBPlayerState* PlayerState{}; bool inside=true;
     void GetViewportSize(int* w,int* h){*w=960; *h=540;}
@@ -53,19 +38,12 @@ struct APlayerController : UObject {
     bool local=true; APBCharacter* pawn=nullptr;
     bool IsLocalPlayerController() const { return local; } APBCharacter* K2_GetPawn() const { return pawn; }
 };
-struct APBCharacter : AActor {
+struct APBCharacter : UObject {
     static int StaticClass(){return 108;} bool IsA(int cls) const override {return cls==108;} int TeamID{};
-    UPBDynamicMarkableComponent* MarkableComponent{};
-    bool alive=true,killed=false,radar=true; APlayerController* controller=nullptr; FVector at{},up{0,0,1};
-    FVector GetActorUpVector() const { return up; }
+    bool alive=true,killed=false,radar=true; APlayerController* controller=nullptr; FVector at{};
     APlayerController* GetController() const { return controller; }
     bool IsAlive() const { return alive; } bool IsInKilledStatus() const { return killed; }
     bool IsInNormalRadarSignal() const { return radar; } FVector K2_GetActorLocation() const { return at; }
-};
-struct APBCharacter_BP_C : APBCharacter {
-    AMarkActor_C* Mark{};
-    static int StaticClass(){return 110;}
-    bool IsA(int cls) const override {return cls==StaticClass() || APBCharacter::IsA(cls);}
 };
 struct UWidget : UObject {
     bool visible=true, viewport=false; float opacity=1; FVector2D size{50,50};
@@ -76,21 +54,15 @@ struct UWidget : UObject {
     void RemoveFromParent() { parent=nullptr; }
 };
 struct UUserWidget : UWidget {};
-struct UMarkWidget_C : UUserWidget {
-    UWidget* TargetImage{}; AActor* MarkActor{};
-    static int StaticClass(){return 115;} bool IsA(int cls) const override {return cls==StaticClass();}
-};
 struct UCanvasPanel : UWidget {};
 struct UTexture2D : UObject {};
-enum class EPBCamp { Enemy, Ally, Neutral };
-enum class EPBMarkableType { Character, Projectile, InteractiveObj, VitalObj };
+enum class EPBCamp { Enemy, Ally };
+enum class EPBMarkableType { Character, Projectile };
 enum class EPBIndicatorStatus { InCircle, OnScreenAndOutOfCircle, Outside };
 enum class EPBMarkedStatus { SensorMark, ReconMark, VisionMark, RadarMark, None };
 struct UPBMarkableComponent : UObject {
     EPBMarkableType MarkableType=EPBMarkableType::Character; UTexture2D* MiniMapTexture=nullptr;
     bool clear=true; bool IsNotBlocked() const { return clear; }
-    bool bLocalMarked=false; AActor* owner{}; FVector at{};
-    AActor* GetOwner() const {return owner;} FVector GetLocation() const {return at;}
 };
 struct UPBIndicator : UUserWidget {
     UPBMarkableComponent* RelatedMarkable=nullptr; EPBCamp Camp=EPBCamp::Enemy;
@@ -98,11 +70,12 @@ struct UPBIndicator : UUserWidget {
     EPBMarkedStatus MarkedStatus=EPBMarkedStatus::VisionMark; FVector WorldLocation{};
 };
 struct UPBDynamicMarkableComponent : UPBMarkableComponent {
-    bool bMarked{}, bSharedMarked{}, bMarkedBySensor{};
+    bool bMarked{}, bSharedMarked{}, bMarkedBySensor{}; APBCharacter* owner{};
     TArray<APBPlayerState*> MarkCounterArray, SharedMarkCounterArray, SensorMarkCounterArray;
+    APBCharacter* GetOwner(){return owner;}
 };
 struct FPBMiniMapIconInfo {
-    FVector WorldLocation{}; FVector2D Size{},position{}; UTexture2D* Texture=nullptr;
+    FVector WorldLocation{}; FVector2D position{}; UTexture2D* Texture=nullptr;
     EPBCamp Camp=EPBCamp::Enemy; EPBMarkableType MarkableType=EPBMarkableType::Character;
     bool bMarked=false,bIsLocal=false;
 };
@@ -122,7 +95,6 @@ struct UUMG_HelmetHUD_MiniMap_C : UUserWidget {
 };
 struct UPBMarkerManager : UObject {
     TArray<UPBDynamicMarkableComponent*> MarkedArray, SharedMarkedArray, SensorMarkedArray;
-    TArray<UPBMarkableComponent*> LocalMarkedArray;
     static int StaticClass() { return 102; }
     TMap<UPBMarkableComponent*,UPBIndicator*> IndicatorMap,VisionMarkedMap,ForceMarkedMap;
 };
@@ -139,10 +111,8 @@ struct UKismetSystemLibrary {
 };
 struct USlateBlueprintLibrary { static FVector2D GetLocalSize(FVector2D size) { return size; } };
 struct UGameplayStatics {
-    static inline TArray<AActor*> pings;
-    static void GetAllActorsOfClass(AActor*,int cls,TArray<AActor*>* out) { for(auto* p:pings) if(p->IsA(cls)) out->push_back(p); }
     static inline APBGameState* state=nullptr;
-    static APBGameState* GetGameState(AActor* actor) { return actor && actor->worldState ? actor->worldState : state; }
+    static APBGameState* GetGameState(APBCharacter*) { return state; }
 };
 struct USubsystemBlueprintLibrary {
     static inline UPBMarkerManager* manager=nullptr;

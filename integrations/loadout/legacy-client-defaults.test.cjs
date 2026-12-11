@@ -18,7 +18,7 @@ test('旧社区档案：没改过的干员返回出厂配置，读取不建立�
     const {appDir,loadoutDir}=managed(f.root,f.dir);
     const {LoadoutStore}=require(path.join(appDir,'game/loadoutStore.js'));
     await f.start(appDir);
-    const owner='76561198151616198',rpc=await f.login(owner),file=path.join(loadoutDir,owner+'.json');
+    const owner='76561198000008802',rpc=await f.login(owner),file=path.join(loadoutDir,owner+'.json');
     const stored=()=>fs.existsSync(file)?fs.readFileSync(file):null;
     const compare=async()=>{
       const before=stored(),read=forCommunity(new LoadoutStore(),owner),expected=await rpc.archive(...roles);

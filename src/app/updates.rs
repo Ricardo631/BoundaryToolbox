@@ -1,55 +1,79 @@
-//! AppController 更新检查动作。
+//! Settings actions for the BRT release channel.
 
 use super::*;
 
 impl AppController {
-    /// 启动后台更新检查；automatic=true 时只在发现新版本时弹窗。
     pub(super) fn start_update_check(&mut self, automatic: bool) {
-        // 独立发行版使用自己的更新渠道，避免基底的自更新替换此程序。
-        if !super::UPSTREAM_SELF_UPDATE {
-            self.ui.set_update_status_text(self.tr("BRT 工具箱采用手动更新", "BRT uses manual updates", "BRT は手動更新です").into());
+        if self.ui.get_update_checking() || self.ui.get_busy() {
             return;
         }
-        if self.ui.get_update_checking() {
-            return;
-        }
-
+        self.available_update = None;
+        self.ui.set_update_available(false);
         self.ui.set_update_checking(true);
         self.ui.set_update_status_text(
-            self.tr("更新：检查中...", "Update: checking...", "更新: 確認中...")
+            self.tr("更新：检查中…", "Checking for updates…", "更新を確認中…")
                 .into(),
         );
         let tx = self.tx.clone();
-        let target = self.current_target.clone();
-        let network_proxy_url = self.core.network_proxy_url();
-        thread::spawn(
-            move || match check_latest_release(target.as_deref(), &network_proxy_url) {
-                Ok(result) => {
-                    let _ = tx.send(AppMessage::UpdateCheckFinished { result, automatic });
-                }
-                Err(error) => {
-                    let _ = tx.send(AppMessage::UpdateCheckFailed {
-                        error: error.to_string(),
-                        automatic,
-                    });
-                }
-            },
-        );
+        let proxy = self.core.network_proxy_url();
+        thread::spawn(move || {
+            let message = match check_latest_release(&proxy) {
+                Ok(result) => AppMessage::UpdateCheckFinished { result, automatic },
+                Err(e) => AppMessage::UpdateCheckFailed {
+                    error: format!("{e:#}"),
+                    automatic,
+                },
+            };
+            let _ = tx.send(message);
+        });
     }
 
-    /// 后台下载已经检查到的新版本 exe，并安排替换当前程序后重启。
+    pub(super) fn ensure_update_idle(&self) -> Result<()> {
+        anyhow::ensure!(
+            self.steam.is_none() && self.active_fixed_room.is_none(),
+            "请先退出 Steam 房间并停止托管专服，再安装更新。"
+        );
+        // A managed game may outlive a target selection change.
+        let mut system = sysinfo::System::new();
+        system.refresh_processes(sysinfo::ProcessesToUpdate::All, true);
+        anyhow::ensure!(
+            !system
+                .processes()
+                .values()
+                .any(|p| p.name().eq_ignore_ascii_case(core::GAME_EXE)),
+            "Boundary 客户端或专服仍在运行，请先退出再更新。"
+        );
+        if let Some(target) = &self.current_target {
+            anyhow::ensure!(
+                !runtime_snapshot_has_any(&self.core.collect_runtime_processes(target)?),
+                "游戏或后台服务仍在运行，请先停止，再安装更新。"
+            );
+        }
+        Ok(())
+    }
+
     pub(super) fn start_update_download(&mut self, result: UpdateCheckResult) {
-        if !super::UPSTREAM_SELF_UPDATE || self.ui.get_update_checking() {
+        if self.ui.get_update_checking() || self.ui.get_busy() || !result.is_newer {
             return;
         }
-
+        if let Err(e) = self.ensure_update_idle() {
+            self.show_error_dialog(
+                self.tr("无法更新", "Cannot update", "更新できません"),
+                &format!("{e:#}"),
+            );
+            return;
+        }
         self.hide_app_dialog();
         self.ui.set_busy(true);
         self.ui.set_update_checking(true);
         self.ui.set_install_progress_cancelable(false);
         self.ui.set_install_progress_dialog_title(
-            self.tr("下载更新", "Download Update", "更新をダウンロード")
-                .into(),
+            self.tr(
+                "下载并安装更新",
+                "Download and install",
+                "更新をダウンロードしてインストール",
+            )
+            .into(),
         );
         self.ui.set_install_progress_visible(true);
         self.ui.set_install_progress_value(0.0);
@@ -58,52 +82,39 @@ impl AppController {
             self.tr("准备下载更新", "Preparing update", "更新準備中")
                 .into(),
         );
-        self.set_install_progress_detail_text(self.tr(
-            "正在准备从 GitHub Release 下载更新。",
-            "Preparing to download the update from GitHub Release.",
-            "GitHub Release から更新をダウンロードする準備をしています。",
-        ));
-        self.ui.set_update_status_text(
-            self.tr(
-                "更新：下载中...",
-                "Update: downloading...",
-                "更新: ダウンロード中...",
-            )
-            .into(),
-        );
+        self.set_install_progress_detail_text("");
         let tx = self.tx.clone();
-        let runtime_dir = self.core.runtime_dir.clone();
-        let fallback_dir = self.core.installer_home.join("downloads");
-        let script_dir = self.core.installer_home.join("update");
         let proxy_prefix = self.core.github_proxy_prefix();
-        let network_proxy_url = self.core.network_proxy_url();
-        let progress_tx = tx.clone();
-        let progress = Arc::new(move |progress: InstallProgress| {
-            let _ = progress_tx.send(AppMessage::InstallProgress(progress));
-        });
+        let proxy = self.core.network_proxy_url();
+        let reporter = tx.clone();
         thread::spawn(move || {
-            let tag = result.latest_tag.clone();
-            let download_progress = Arc::clone(&progress);
-            match download_release_asset(
-                &result,
-                &runtime_dir,
-                &fallback_dir,
-                &proxy_prefix,
-                &network_proxy_url,
-                download_progress,
-            ) {
-                Ok(path) => match schedule_self_replace_and_restart(&path, &script_dir, progress) {
-                    Ok(()) => {
-                        let _ = tx.send(AppMessage::UpdateRestartScheduled { tag });
+            let progress: core::ProgressReporter = Arc::new(move |p| {
+                let _ = reporter.send(AppMessage::InstallProgress(p));
+            });
+            let message = match update::create_update_stage() {
+                Ok(stage) => {
+                    let prepared = download_release_asset(
+                        &result,
+                        &stage,
+                        &proxy_prefix,
+                        &proxy,
+                        progress.clone(),
+                    )
+                    .and_then(|zip| update::prepare_package(&zip, &stage, progress));
+                    match prepared {
+                        Ok(()) => AppMessage::UpdatePrepared {
+                            stage,
+                            tag: result.latest_tag,
+                        },
+                        Err(e) => {
+                            let _ = fs::remove_dir_all(stage);
+                            AppMessage::UpdateDownloadFailed(format!("{e:#}"))
+                        }
                     }
-                    Err(error) => {
-                        let _ = tx.send(AppMessage::UpdateDownloadFailed(error.to_string()));
-                    }
-                },
-                Err(error) => {
-                    let _ = tx.send(AppMessage::UpdateDownloadFailed(error.to_string()));
                 }
-            }
+                Err(e) => AppMessage::UpdateDownloadFailed(format!("{e:#}")),
+            };
+            let _ = tx.send(message);
         });
     }
 }

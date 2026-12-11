@@ -2,10 +2,10 @@
 //
 // 具体视觉组件按 components、dialogs、pages、rows 模块拆分。
 
-import { PortRow, DriveRow, ProxyRow, ServerRow, VntPeerRow, VntServerRow } from "models.slint";
+import { PortRow, DriveRow, ProxyRow } from "models.slint";
 import { StartPage } from "pages/start_page.slint";
 import { DiagnosticsPage } from "pages/diagnostics_page.slint";
-import { VntPage } from "pages/vnt_page.slint";
+import { SteamPage } from "pages/steam_page.slint";
 import { SettingsPage } from "pages/settings_page.slint";
 import { ServersPage } from "pages/servers_page.slint";
 import { ShellHeader } from "header.slint";
@@ -13,7 +13,6 @@ import { AppDialog } from "dialogs/app_dialog.slint";
 import { DriveScanDialog } from "dialogs/drive_scan_dialog.slint";
 import { InstallProgressDialog } from "dialogs/install_progress_dialog.slint";
 import { ProxySelectDialog } from "dialogs/proxy_select_dialog.slint";
-import { VntHostDialog } from "dialogs/vnt_host_dialog.slint";
 import { WindowButton } from "components/controls.slint";
 import { Txt } from "components/foundation.slint";
 import { ImageLightbox } from "components/overlays.slint";
@@ -35,14 +34,26 @@ export component AppWindow inherits Window {
     resize-border-width: 6px;
 
     // 联机子页沿用各自的刷新路由。
+    in-out property <bool> steam_active;
+    in-out property <bool> steam_host;
+    in-out property <[string]> steam_friends;
+    callback steam_invite(string);
+    in-out property <string> steam_id;
+    in-out property <string> steam_join_id;
+    in-out property <string> steam_status;
+    callback steam_create();
+    callback steam_join();
+    callback steam_leave();
+    callback steam_copy();
     in-out property <int> page: 0;
-    private property <int> last-online-page: 2;
+    private property <int> last-online-page: 3;
 
     // 启动页和目录页共享的目录/安装状态。
     in-out property <string> payload_label: "";
     in-out property <string> detected_text: I18n.tr("正在检测 Steam 安装目录...", "Detecting Steam install path...", "Steam のインストール先を検出中...");
     in-out property <string> manual_path: "";
     in-out property <string> target_text: I18n.tr("未解析到有效的安装目录", "No valid install path resolved", "有効なインストール先が見つかりません");
+    in property <string> release-version;
     in-out property <string> status_text: I18n.tr("准备就绪", "Ready", "準備完了");
     in-out property <bool> launch_pve_server: false;
     in-out property <string> process_status_text: I18n.tr("运行进程：未检测", "Runtime processes: not checked", "実行中プロセス: 未確認");
@@ -64,7 +75,6 @@ export component AppWindow inherits Window {
     in-out property <bool> show_drive_dialog: false;
     in-out property <bool> show_github_proxy_dialog: false;
     in-out property <bool> show_app_dialog: false;
-    in-out property <bool> show_vnt_host_dialog: false;
     in-out property <bool> show_mama_image: false;
     in-out property <bool> tutorial_active: false;
     in-out property <int> tutorial_step: 0;
@@ -82,33 +92,15 @@ export component AppWindow inherits Window {
     in-out property <bool> has_target: false;
 
     // 远程社区服列表状态。
-    in-out property <bool> servers_loading: false;
     in-out property <string> fixed_room_port: "7777";
-    in-out property <bool> fixed_room_pve: true;
-    in property <bool> friend_room_connected;
-    in property <bool> friend_room_working;
-    in property <bool> public_room_active;
-    in property <bool> public_loading;
-    in property <string> public_status;
-    in property <string> public_host_status;
-    in property <[ServerRow]> public_rows;
-    callback toggle_public_room();
-    callback refresh_public_rooms();
-    in property <int> room_host_players: -1;
-    in property <int> room_client_players: -1;
-    in property <int> friend_online_nodes: -1;
-    in property <string> friend_room_notice;
-    in-out property <string> friend_input;
-    in-out property <string> pending_friend_invite;
+    in-out property <bool> fixed_room_pve;
     public pure function room-mode-center(pve: bool) -> Point {
         return rooms.mode-button-center(pve);
     }
-    public pure function room-action-center(start: bool) -> Point { return rooms.room-action-center(start); }
     in-out property <string> fixed_room_status: I18n.tr("待操作", "Idle", "待機中");
     in property <bool> fixed_room_running;
     in property <bool> fixed_room_error;
-    in property <bool> fixed_room_can_cancel;
-    in-out property <string> server_status_text: I18n.tr("服务器列表：未刷新", "Server list: not refreshed", "サーバー一覧: 未更新");
+    in-out property <bool> update_available: false;
     in-out property <bool> update_checking: false;
     in-out property <string> update_status_text: I18n.tr("更新：未检查", "Update: not checked", "更新: 未確認");
     in-out property <string> github_proxy_text: "";
@@ -117,36 +109,12 @@ export component AppWindow inherits Window {
     in-out property <bool> github_proxy_loading: false;
     in-out property <string> github_proxy_status_text: "";
 
-    // 用于 VNT 联机的状态和选项。
-    in-out property <string> vnt_server_text: "101.35.230.139:6660";
-    in-out property <string> vnt_new_server_text: "";
-    in-out property <[string]> vnt_server_options;
-    in-out property <string> vnt_username: "";
-    in-out property <string> vnt_network_code: "";
-    in-out property <string> vnt_game_port: "7777";
-    in-out property <string> vnt_password: "";
-    in-out property <bool> vnt_no_tun: false;
-    in-out property <bool> vnt_no_punch: false;
-    in-out property <bool> vnt_compress: false;
-    in-out property <bool> vnt_rtx: false;
-    in-out property <bool> vnt_busy: false;
-    in property <bool> vnt_stopping;
-    in-out property <bool> vnt_running: false;
-    in-out property <string> vnt_status_text: I18n.tr("未连接", "Disconnected", "未接続");
-    in-out property <string> vnt_detail_text: I18n.tr("填写房间号后启动联机平台", "Enter a room code before starting", "ルーム番号を入力してから起動してください");
-    in-out property <string> vnt_ip_text: "-";
-    in-out property <string> vnt_server_status_text: "-";
-    in-out property <string> vnt_nat_text: "-";
-    in-out property <string> vnt_peer_summary_text: I18n.tr("0 个节点", "0 peers", "0 ノード");
-    in-out property <[VntServerRow]> vnt_server_rows;
     in-out property <int> language: 0;
     in-out property <int> language_mode: -1;
 
     // 列表模型由 Rust 持有并原地更新。
     in-out property <[PortRow]> port_rows;
     in-out property <[DriveRow]> drive_rows;
-    in-out property <[ServerRow]> server_rows;
-    in-out property <[VntPeerRow]> vnt_peer_rows;
 
     // 目录选择回调。
     callback browse_clicked();
@@ -165,32 +133,16 @@ export component AppWindow inherits Window {
     callback open_logs_clicked();
     callback copy_feedback_clicked();
 
-    // 远程服务器和 VNT 回调。
     callback check_updates_clicked();
-    callback refresh_servers_clicked();
-    callback copy_server_address_clicked(address: string);
+    callback install_update_clicked();
     callback join_server_clicked(address: string);
-    callback join_clipboard_clicked();
-    callback copy_room_invite_clicked(vnt: bool);
-    callback join_own_room_clicked();
-    callback cancel_room_invite_clicked();
     callback start_fixed_room_clicked();
-    callback share_friend_room_clicked();
-    callback disconnect_friend_room_clicked();
     callback stop_fixed_room_clicked();
     callback github_proxy_changed(proxy: string);
     callback network_proxy_changed(proxy: string);
     callback github_proxy_selected(proxy: string);
     callback open_github_proxy_dialog_clicked();
     callback refresh_github_proxies_clicked();
-    callback vnt_start_clicked();
-    callback vnt_stop_clicked();
-    callback vnt_refresh_clicked();
-    callback vnt_add_server_clicked(address: string);
-    callback vnt_join_peer_clicked(address: string);
-    callback vnt_host_selected(address: string);
-    callback vnt_host_cancelled();
-    callback vnt_settings_changed();
     callback page_changed(page: int);
     callback language_changed(language: int);
 
@@ -256,7 +208,7 @@ export component AppWindow inherits Window {
                     background: #00000000;
 
                     Txt {
-                        text: I18n.tr("BRT 工具箱", "BRT", "BRT ツールキット");
+                        text: I18n.tr("BRT 工具箱", "BRT", "BRT ツールキット") + " " + root.release-version;
                         color: #c7d1df;
                         font-size: 13px;
                         font-weight: 700;
@@ -303,7 +255,6 @@ export component AppWindow inherits Window {
                     has_target: root.has_target;
                     busy: root.busy;
                     artwork: root.library-art;
-                    vnt_no_tun: root.vnt_no_tun && root.vnt_running;
                     launch_pve_server <=> root.launch_pve_server;
                     open-guide => { root.tutorial_step = 1; root.tutorial_active = true; }
                     language-mode: root.language_mode;
@@ -340,43 +291,26 @@ export component AppWindow inherits Window {
                     }
                 }
 
-                VntPage {
-                    pending_friend_invite: root.pending_friend_invite;
-                    join_invite_clicked => { root.join_server_clicked(root.pending_friend_invite); }
-                    cancel_invite_clicked => { root.cancel_room_invite_clicked(); }
-                    busy: root.busy;
-                    switch-page(page) => { root.page = page; }
+                SteamPage {
+                    visible: root.page == 3;
                     width: parent.width;
                     height: content.page-height;
-                    visible: root.page == 3;
-                    can_start: root.is_admin;
-                    vnt_server_text <=> root.vnt_server_text;
-                    vnt_new_server_text <=> root.vnt_new_server_text;
-                    vnt_server_options: root.vnt_server_options;
-                    vnt_username <=> root.vnt_username;
-                    vnt_network_code <=> root.vnt_network_code;
-                    vnt_game_port <=> root.vnt_game_port;
-                    vnt_password <=> root.vnt_password;
-                    vnt_no_tun <=> root.vnt_no_tun;
-                    vnt_no_punch <=> root.vnt_no_punch;
-                    vnt_compress <=> root.vnt_compress;
-                    vnt_rtx <=> root.vnt_rtx;
-                    vnt_busy: root.vnt_busy;
-                    stopping: root.vnt_stopping;
-                    vnt_running: root.vnt_running;
-                    vnt_status_text: root.vnt_status_text;
-                    vnt_detail_text: root.vnt_detail_text;
-                    vnt_ip_text: root.vnt_ip_text;
-                    vnt_server_status_text: root.vnt_server_status_text;
-                    vnt_nat_text: root.vnt_nat_text;
-                    vnt_peer_summary_text: root.vnt_peer_summary_text;
-                    vnt_peer_rows: root.page == 3 ? root.vnt_peer_rows : [];
-                    vnt_start_clicked => { root.vnt_start_clicked(); }
-                    vnt_stop_clicked => { root.vnt_stop_clicked(); }
-                    vnt_refresh_clicked => { root.vnt_refresh_clicked(); }
-                    vnt_add_server_clicked(address) => { root.vnt_add_server_clicked(address); }
-                    vnt_join_peer_clicked(address) => { root.vnt_join_peer_clicked(address); }
-                    vnt_settings_changed => { root.vnt_settings_changed(); }
+                    busy: root.busy;
+                    active: root.steam_active;
+                    host: root.steam_host;
+                    friends: root.steam_friends;
+                    invite(id) => { root.steam_invite(id); }
+                    fixed: root.fixed_room_running;
+                    lobby: root.steam_id;
+                    join-id <=> root.steam_join_id;
+                    status: root.steam_status;
+                    port <=> root.fixed_room_port;
+                    pve <=> root.fixed_room_pve;
+                    switch-page(page) => { root.page = page; }
+                    create => { root.steam_create(); }
+                    join => { root.steam_join(); }
+                    leave => { root.steam_leave(); }
+                    copy-id => { root.steam_copy(); }
                 }
 
                 SettingsPage {
@@ -385,6 +319,7 @@ export component AppWindow inherits Window {
                     visible: root.page == 4;
                     busy: root.busy;
                     has_target: root.has_target;
+                    update_available: root.update_available;
                     update_checking: root.update_checking;
                     update_status_text: root.update_status_text;
                     feedback_group: root.feedback_group;
@@ -396,6 +331,7 @@ export component AppWindow inherits Window {
                     github_proxy_loading: root.github_proxy_loading;
                     github_proxy_status_text: root.github_proxy_status_text;
                     open_logs_clicked => { root.open_logs_clicked(); }
+                    install_update_clicked => { root.install_update_clicked(); }
                     check_updates_clicked => { root.check_updates_clicked(); }
                     github_proxy_changed(proxy) => { root.github_proxy_changed(proxy); }
                     open_github_proxy_dialog_clicked => { root.open_github_proxy_dialog_clicked(); }
@@ -403,47 +339,20 @@ export component AppWindow inherits Window {
                 }
 
                 rooms := ServersPage {
-                    public_room_active: root.public_room_active;
-                    public_loading: root.public_loading;
-                    public_status: root.public_status;
-                    public_host_status: root.public_host_status;
-                    public_rows: root.public_rows;
-                    toggle_public_room => {root.toggle_public_room();}
-                    refresh_public_rooms => {root.refresh_public_rooms();}
-                    room_host_players: root.room_host_players;
-                    room_client_players: root.room_client_players;
-                    friend_online_nodes: root.friend_online_nodes;
-                    friend_input <=> root.friend_input;
-                    friend_room_working: root.friend_room_working;
-                    friend_room_connected: root.friend_room_connected;
-                    friend_room_notice: root.friend_room_notice;
-                    share_friend_room_clicked => { root.share_friend_room_clicked(); }
-                    disconnect_friend_room_clicked => { root.disconnect_friend_room_clicked(); }
-                    vnt_ready: root.vnt_running && !root.vnt_busy;
-                    join_clipboard_clicked => { root.join_clipboard_clicked(); }
-                    copy_room_invite_clicked(vnt) => { root.copy_room_invite_clicked(vnt); }
-                    join_own_room_clicked => { root.join_own_room_clicked(); }
                     switch-page(page) => { root.page = page; }
                     width: parent.width;
                     height: content.page-height;
                     visible: root.page == 2;
-                    servers_loading: root.servers_loading;
                     busy: root.busy;
-                    server_status_text: root.server_status_text;
-                    server_rows: root.page == 2 ? root.server_rows : [];
+                    steam-active: root.steam_active;
                     fixed_room_port <=> root.fixed_room_port;
                     fixed_room_pve <=> root.fixed_room_pve;
                     fixed_room_status: root.fixed_room_status;
                     fixed_room_running: root.fixed_room_running;
                     fixed_room_error: root.fixed_room_error;
-                    fixed_room_can_cancel: root.fixed_room_can_cancel;
                     start_fixed_room_clicked => { root.start_fixed_room_clicked(); }
                     stop_fixed_room_clicked => { root.stop_fixed_room_clicked(); }
-                    refresh_servers_clicked => { root.refresh_servers_clicked(); }
                     join_clicked(address) => { root.join_server_clicked(address); }
-                    copy_server_address_clicked(address) => {
-                        root.copy_server_address_clicked(address);
-                    }
                 }
 
         }
@@ -495,16 +404,7 @@ export component AppWindow inherits Window {
             proxy_cancelled => { root.github_proxy_dialog_cancelled(); }
         }
 
-        if show_vnt_host_dialog : VntHostDialog {
-            width: parent.width;
-            height: parent.height;
-            busy: root.vnt_busy;
-            peers: root.vnt_peer_rows;
-            vnt_game_port <=> root.vnt_game_port;
-            host_selected(address) => { root.vnt_host_selected(address); }
-            host_cancelled => { root.vnt_host_cancelled(); }
-            disconnect => { root.vnt_stop_clicked(); }
-        }
+
 
         if show_app_dialog : AppDialog {
             width: parent.width;
@@ -532,7 +432,7 @@ export component AppWindow inherits Window {
             closed => { root.show_mama_image = false; }
         }
 
-        if root.tutorial_active && root.tutorial_step > 0 && !root.busy && !root.install_progress_visible && !root.show_drive_dialog && !root.show_app_dialog && !root.show_vnt_host_dialog && !root.show_mama_image : TutorialOverlay {
+        if root.tutorial_active && root.tutorial_step > 0 && !root.busy && !root.install_progress_visible && !root.show_drive_dialog && !root.show_app_dialog && !root.show_mama_image : TutorialOverlay {
             width: parent.width;
             height: parent.height;
             step: root.tutorial_step;

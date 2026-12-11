@@ -3,6 +3,10 @@
 #include <type_traits>
 #include "SDK/UMG_PlayerInfo_InGame_classes.hpp"
 #include "SDK/UMG_PlayerState_Tip_classes.hpp"
+#include "SDK/UMG_PlayerWidget_Friend_classes.hpp"
+#include "SDK/PBFriendObject_classes.hpp"
+#include "SDK/UMG_Widget_PlayerInfo_classes.hpp"
+#include "SDK/ScrollText_classes.hpp"
 
 namespace brt::steam_names {
 using namespace SDK;
@@ -20,6 +24,7 @@ struct Steam {
         const char* (__cdecl* selfName)(void*){};
         const char* (__cdecl* peerName)(void*,Id){};
         bool (__cdecl* request)(void*,Id,bool){};
+        bool (__cdecl* hasFriend)(void*,Id,int){};
     };
     void* friends{};
     const Functions* fn{};
@@ -42,6 +47,7 @@ struct Steam {
             bind(f.loggedOn,"SteamAPI_ISteamUser_BLoggedOn"); bind(f.steamId,"SteamAPI_ISteamUser_GetSteamID");
             bind(f.selfName,"SteamAPI_ISteamFriends_GetPersonaName");
             bind(f.peerName,"SteamAPI_ISteamFriends_GetFriendPersonaName"); bind(f.request,"SteamAPI_ISteamFriends_RequestUserInformation");
+            bind(f.hasFriend,"SteamAPI_ISteamFriends_HasFriend");
         }
         if (!f.pipe || !f.userHandle || !f.userInterface || !f.friendsInterface || !f.loggedOn || !f.steamId ||
             !f.selfName || !f.peerName || !f.request || !f.pipe() || !f.userHandle()) return {};
@@ -66,7 +72,8 @@ inline bool Visible(UWidget* widget) {
 }
 inline void ShowRows(APBPlayerController* pc, APBPlayerState* me, APBGameState* gs, Steam& steam, Id own) {
     auto* type=UUMG_PlayerInfo_InGame_C::StaticClass();
-    if (!type) return;
+    auto* manager = static_cast<UPBFriendManager*>(USubsystemBlueprintLibrary::GetGameInstanceSubsystem(pc, UPBFriendManager::StaticClass()));
+    if (!type || !UKismetSystemLibrary::IsValid(manager)) return;
     TArray<UUserWidget*> list;
     UWidgetBlueprintLibrary::GetAllWidgetsOfClass(pc,&list,type,false);
     for (auto* entry : list) {
@@ -77,6 +84,11 @@ inline void ShowRows(APBPlayerController* pc, APBPlayerState* me, APBGameState* 
         auto* tip=row->UMG_PlayerState_Tip_Player;
         auto* text=UKismetSystemLibrary::IsValid(tip) ? tip->Text_Name : nullptr;
         if (!Visible(text) || tip->GetOwningPlayer()!=pc) continue;
+        if (manager->IsInBlockPlayerList_BP(member)) {
+            const auto alias = manager->GetBlockPlayerDisplayName_BP(member);
+            text->SetText(UKismetTextLibrary::Conv_StringToText(alias));
+            continue;
+        }
         const Id id=Account(member->GetDefaultIDStr().ToWString());
         auto name=Read(steam,steam.id,own,id,member==me);
         if (name && UKismetTextLibrary::Conv_TextToString(text->GetText()).ToWString()!=*name)
@@ -84,6 +96,28 @@ inline void ShowRows(APBPlayerController* pc, APBPlayerState* me, APBGameState* 
     }
 }
 
+// 只读可见好友行的绑定对象，不解析屏幕短号或用姓名猜测身份。
+inline void FriendRows(APlayerController* pc, Steam& steam) {
+    auto* type=UUMG_PlayerWidget_Friend_C::StaticClass();
+    if (!type || !steam.fn->hasFriend) return;
+    TArray<UUserWidget*> rows;
+    UWidgetBlueprintLibrary::GetAllWidgetsOfClass(pc,&rows,type,false);
+    for (auto* widget:rows) {
+        if (!UKismetSystemLibrary::IsValid(widget) || widget->GetOwningPlayer()!=pc || !Visible(widget)) continue;
+        auto* row=static_cast<UUMG_PlayerWidget_Friend_C*>(widget);
+        auto* user=row->FriendObject;
+        auto* info=row->UMG_PlayerInfo_Widget;
+        if (!UKismetSystemLibrary::IsValid(user) || !UKismetSystemLibrary::IsValid(info) || info->UserObject!=user) continue;
+        auto* scroll=info->ScrollName;
+        auto* text=UKismetSystemLibrary::IsValid(scroll) ? scroll->ScrollText : nullptr;
+        if (!Visible(text)) continue;
+        const Id id=Account(user->GetLogicServerIDString().ToWString());
+        if (!Individual(id) || id==steam.id || !steam.fn->hasFriend(steam.friends,id,4)) continue;
+        auto name=Read(steam,steam.id,steam.id,id,false);
+        if (name && UKismetTextLibrary::Conv_TextToString(text->GetText()).ToWString()!=*name)
+            text->SetText(UKismetTextLibrary::Conv_StringToText(FString(name->c_str())));
+    }
+}
 inline void Tick(UWorld* world, UPBLocalPlayer* local) {
     static Clock::time_point next{};
     static Publication publication;
@@ -93,6 +127,13 @@ inline void Tick(UWorld* world, UPBLocalPlayer* local) {
     next=now+std::chrono::milliseconds(650);
     auto* conn=world && world->NetDriver ? world->NetDriver->ServerConnection : nullptr;
     auto* controller=local ? local->PlayerController : nullptr;
+    if (controller && controller->Player==local && controller->IsLocalPlayerController()) {
+        auto* settings=UGameUserSettings::GetGameUserSettings();
+        if (settings && settings->IsA(UProjectBoundaryUserSettings::StaticClass()) &&
+            DisplayEnabled(static_cast<UProjectBoundaryUserSettings*>(settings))) {
+            if (auto steam=Steam::Open()) FriendRows(controller,*steam);
+        }
+    }
     if (!conn || !controller || controller->Player!=local || !controller->IsLocalPlayerController() ||
         (conn->OwningActor!=controller && conn->PlayerController!=controller) ||
         !controller->IsA(APBPlayerController::StaticClass()) || !world->GameState ||

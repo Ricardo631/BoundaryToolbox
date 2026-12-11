@@ -6,11 +6,11 @@ const test = require('node:test');
 const {installRoomSpawn} = require('./room-spawn.cjs');
 const catalog = require('./coverage/data/catalog.json');
 const modules = process.env.PROFILE_TEST_MODULES ||
-    'C:/BrtWork/SteamLibrary/steamapps/common/Boundary/ProjectBoundary/Binaries/Win64/BoundaryMetaServer-main/node_modules';
+    'fixtures/external/Win64/BoundaryMetaServer-main/node_modules';
 const pb = require(path.join(modules,'protobufjs'));
 
 test('原生对局装备目录只供已签名的当前本地房主；过期、冒名、异常正文与 LAN 不发数据', () => {
-    const owner='76561198185503627', other='76561198112699624';
+    const owner='76561198000007901', other='76561198000007902';
     let reads=0, live=true;
     const store = {getRoleDefinition(id) {
         reads++;

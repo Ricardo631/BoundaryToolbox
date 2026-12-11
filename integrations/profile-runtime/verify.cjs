@@ -18,9 +18,9 @@ const base = __dirname;
 const build = path.join(base, '.build', 'official-baselines');
 let probe, rustTest;
 const snapshot = process.env.PROFILE_TEST_SOURCE ||
-  'C:/BrtWork/SDK/sdk-fixture/validation-server';
+  'fixtures/external/bianjingyouxiqidong/.codex-repair-20261114-loadout/validation-server';
 const dependencies = process.env.PROFILE_TEST_MODULES ||
-  'C:/BrtWork/SDK/sdk-fixture/release-v0.8.0/BoundaryMetaServer-main/node_modules';
+  'fixtures/external/release-v0.8.0/BoundaryMetaServer-main/node_modules';
 const node = process.env.PROFILE_TEST_NODE || process.execPath;
 const player = 'profile_runtime_fixture';
 const role = 'SNIPER';
@@ -28,7 +28,7 @@ const gun = 'PEACE_GSW-AR';
 const mag = 'GSW-AR_MAG-AR-EXT';
 const hash = bytes => crypto.createHash('sha256').update(bytes).digest('hex');
 const releaseZip = process.env.PROFILE_TEST_RELEASE || path.resolve(base, '../../.workflow/qa/rebound-084/Release.zip');
-const mainSource = process.env.PROFILE_TEST_MAIN || 'C:/BrtWork/SDK/BoundaryMetaServer-main';
+const mainSource = process.env.PROFILE_TEST_MAIN || 'fixtures/external/bianjingyouxiqidong/BoundaryMetaServer-main';
 
 function copyApplication(source, modules, dest) {
   fs.mkdirSync(dest, { recursive: true });
@@ -149,30 +149,36 @@ async function nativeClient(appDir, port, request, account = player) {
   socket.setTimeout(5000, () => socket.destroy(new Error('Local RPC timed out')));
   await once(socket, 'connect');
   const chunks = socket[Symbol.asyncIterator]();
+  const pushes=[];
   let pending = Buffer.alloc(0), id = 0;
   async function exchange(route, bytes, wrapper) {
     const data = req.encode({ MessageId: ++id, RPCPath: route, Message: bytes }).finish();
     const header = Buffer.alloc(4);
     header.writeUInt32BE(data.length);
     socket.write(Buffer.concat([header, data]));
-    while (pending.length < 4 || pending.length < 4 + pending.readUInt32BE()) {
-      const chunk = await chunks.next();
-      if (chunk.done) throw new Error('Local RPC closed');
-      pending = Buffer.concat([pending, chunk.value]);
+    for (;;) {
+      while (pending.length < 4 || pending.length < 4 + pending.readUInt32BE()) {
+        const chunk = await chunks.next();
+        if (chunk.done) throw new Error('Local RPC closed');
+        pending = Buffer.concat([pending, chunk.value]);
+      }
+      const end = 4 + pending.readUInt32BE();
+      const reply = wrapper.decode(pending.subarray(4, end));
+      pending = pending.subarray(end);
+      if (reply.MessageId === -1) {
+        assert.equal(reply.ErrorCode,0); pushes.push({op:reply.RPCPath,body:reply.Message?.length ? JSON.parse(Buffer.from(reply.Message)) : null}); continue;
+      }
+      assert.equal(reply.MessageId, id);
+      assert.equal(reply.RPCPath, route);
+      if (wrapper === res) assert.equal(reply.ErrorCode, 0);
+      return reply.Message;
     }
-    const end = 4 + pending.readUInt32BE();
-    const reply = wrapper.decode(pending.subarray(4, end));
-    pending = pending.subarray(end);
-    assert.equal(reply.MessageId, id);
-    assert.equal(reply.RPCPath, route);
-    if (wrapper === res) assert.equal(reply.ErrorCode, 0);
-    return reply.Message;
   }
   try { await exchange(auth.body.gateToken, Buffer.alloc(0), req); }
   catch (error) { socket.destroy(); throw error; }
   const archiveType = protobuf.loadSync(path.join(base, '../loadout/native-read.proto')).lookupType('fixture.Archive');
   return {
-    close: () => socket.destroy(),
+    pushes, close: () => socket.destroy(),
     type, wire: (route, data) => exchange(route, data, res),
     async archive(...roles) {
       const input = type('Request/GetPlayerArchiveV2Request', 'GetPlayerArchiveV2Request');
@@ -226,8 +232,10 @@ async function writeNativeArmory(appDir, port, request) {
       ['Peace', 5, left], ['PEACE', 6, right]]) {
       await client.equip(key, slot, value);
     }
+    // 零售出厂枪未必是本回归选择的枪；以换装后的实际武器档为基线。
+    const [equipped] = await client.archive('Peace');
     for (const [i, weaponId] of armoryGuns.entries()) {
-      const weapon = before.WeaponConfig.Weapons.find(entry => entry.WeaponId === weaponId);
+      const weapon = equipped.WeaponConfig.Weapons.find(entry => entry.WeaponId === weaponId);
       const old = weapon.Parts.find(p => p.SlotId === 9);
       assert.ok(old && old.PartId !== armoryMags[i]);
       const parts = weapon.Parts.map(p => ({ SlotId: p.SlotId, PartId: p.SlotId === 9 ? armoryMags[i] : p.PartId }));
@@ -349,6 +357,25 @@ async function verify(area) {
     assert.equal((await request('GET', '/api/definitions/roles/no-such-fixture')).status, 404);
     const native = await nativeClient(appDir, ports[1], request);
     try {
+      const route = '/playerdata.PlayerDataClient/GetDataStatisticsInfo';
+      const schema = native.type('Response/GetDataStatisticsInfoResponse','GetDataStatisticsInfoResponse');
+      const get = async(id=player) => schema.decode(await native.wire(route,
+        native.type('Response/GetDataStatisticsInfoResponse','CareerGetReq').encode({userId:id}).finish()));
+      assert.equal((await get()).StatusCode,0);
+      assert.equal((await get()).Datapoints.length,0);
+      assert.notEqual((await get('another_account')).StatusCode,0);
+      const dir=path.join(source,'data/career'), careerFile=path.join(dir,player+'.json');
+      fs.mkdirSync(dir,{recursive:true});
+      fs.writeFileSync(careerFile,JSON.stringify({schemaVersion:1,userId:player,datapoints:{Kill_Career:'9007199254740993'},appliedSettlements:[]}));
+      const rows=(await get()).Datapoints;
+      assert.deepEqual(rows.map(r=>[r.Key,r.Value.toString()]),[['Kill_Career','9007199254740993']]);
+      const other=await nativeClient(appDir,ports[1],request,'another_account');
+      try { assert.equal(schema.decode(await other.wire(route,Buffer.alloc(0))).Datapoints.length,0); }
+      finally { other.close(); }
+      fs.writeFileSync(careerFile,'invalid-career');
+      assert.notEqual((await get()).StatusCode,0);
+      assert.equal(fs.readFileSync(careerFile,'utf8'),'invalid-career');
+      fs.unlinkSync(careerFile);
       const archive = await native.archive(role, 'Sniper');
       assert.deepEqual(archive.map(row => row.PrimaryWeapon), ['None', 'None']);
       const a = JSON.parse((await native.query('QueryPlayList', 'QueryPlaylistResponse')).PlaylistsJSON);
@@ -583,6 +610,7 @@ async function verifyOfficial(area) {
 }
 
 async function main() {
+  execFileSync(process.execPath,[path.join(base,'career.test.cjs')],{stdio:'inherit',windowsHide:true});
   execFileSync('cargo', ['test', '--offline', '--locked', '--manifest-path', 'regression/Cargo.toml',
     '--target-dir', build], { cwd: base, stdio: 'inherit', windowsHide: true });
   execFileSync('cargo', ['build', '--offline', '--locked', '--manifest-path', 'regression/Cargo.toml',
@@ -597,6 +625,7 @@ async function main() {
   try {
     probe = path.join(area, 'profile-runtime-probe.exe');
     fs.copyFileSync(path.join(build, 'debug/profile-runtime-probe.exe'), probe);
+    await require('./party.test.cjs').exercise({area, snapshot, dependencies, copyApplication, serve, nativeClient, allocatePorts});
     await verifyOfficial(area);
     await verify(area);
   }
