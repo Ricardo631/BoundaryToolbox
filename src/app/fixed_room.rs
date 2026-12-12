@@ -33,17 +33,17 @@ impl RoomAction {
         }
     }
 
-    fn execute(self, target: &Path, port: u16) -> Result<RoomOutcome> {
+    fn execute(self, core: &InstallerCore, target: &Path, port: u16) -> Result<RoomOutcome> {
         match self {
             Self::Start => {
-                core::fixed_host::start(target, port)?;
+                core::fixed_host::start(core, target, port)?;
                 Ok(RoomOutcome::Open)
             }
             Self::StartPve => {
-                core::fixed_host::start_pve(target, port)?;
+                core::fixed_host::start_pve(core, target, port)?;
                 Ok(RoomOutcome::Open)
             }
-            Self::Stop => match core::fixed_host::stop(target, port)? {
+            Self::Stop => match core::fixed_host::stop(core, target, port)? {
                 true => Ok(RoomOutcome::Closed),
                 false => Ok(RoomOutcome::AlreadyClosed),
             },
@@ -88,9 +88,10 @@ impl AppController {
         self.ui
             .set_fixed_room_status(format!("{}{status} · UDP {port}", action.mode_prefix()).into());
         let tx = self.tx.clone();
+        let core = self.core.clone();
         thread::spawn(move || {
             let result = action
-                .execute(&target, port)
+                .execute(&core, &target, port)
                 .map_err(|error| format!("{error:#}"));
             let _ = tx.send(AppMessage::FixedRoomFinished {
                 target,

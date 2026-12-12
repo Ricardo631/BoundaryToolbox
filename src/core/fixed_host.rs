@@ -16,7 +16,8 @@ use sysinfo::{Pid, ProcessRefreshKind, ProcessesToUpdate, System, UpdateKind};
 use uuid::Uuid;
 
 use super::{GAME_EXE, pathing::validate_win64_path, process::kill_pids, util::hidden_command};
-use super::runtime_ops::local_pve::auto_room;
+use super::runtime_ops::local_pve::{auto_room, spawn_room};
+use super::{InstallerCore, local_profile, local_profile::room_attestation};
 
 const WRAPPER: &str = "ServerLauncher/ProjectReboundServerLauncher.exe";
 const STATE: &str = "orbital-host.json";
@@ -208,12 +209,21 @@ fn startup_log(room: &Path, baseline: &HashMap<PathBuf, u64>, map: &str, mode_li
     Ok(false)
 }
 
-pub(crate) fn start(target: &Path, port: u16) -> Result<()> {
-    start_room(target, port, false)
+fn profile(core: &InstallerCore, target: &Path) -> Result<(String, [u8; 32])> {
+    let files = super::process::launch_files(target);
+    let account = spawn_room::active_owner().context("请先登录 Steam 再开启个人配装房间")?;
+    core.launch_login_server(&files)?;
+    let lease = local_profile::running_pve_room_lease(&core.installer_home, &files)?
+        .context("[FIXED-SPAWN] room-unregistered：需要托管档案服务")?;
+    Ok((account, room_attestation::read(&lease)?))
 }
 
-pub(crate) fn start_pve(target: &Path, port: u16) -> Result<()> {
-    start_room(target, port, true)
+pub(crate) fn start(core: &InstallerCore, target: &Path, port: u16) -> Result<()> {
+    start_room(core, target, port, false)
+}
+
+pub(crate) fn start_pve(core: &InstallerCore, target: &Path, port: u16) -> Result<()> {
+    start_room(core, target, port, true)
 }
 
 fn coop_path(target: &Path, port: u16) -> PathBuf {
@@ -255,12 +265,12 @@ fn coop_config(target: &Path, room: &Path, port: u16) -> Result<(String, String,
     Ok((map, format!("[SERVER] Mode: /Game/Online/GameMode/{bp}.{bp}_C"), turn))
 }
 
-fn start_room(target: &Path, port: u16, coop: bool) -> Result<()> {
-    start_or_reuse(target, port, coop, true).map(|_| ())
+fn start_room(core: &InstallerCore, target: &Path, port: u16, coop: bool) -> Result<()> {
+    start_or_reuse(core, target, port, coop, true).map(|_| ())
 }
 
-pub(crate) fn start_for_steam(target: &Path, port: u16, coop: bool, tun: std::net::Ipv4Addr) -> Result<String> {
-    let token = start_or_reuse(target, port, coop, false)?;
+pub(crate) fn start_for_steam(core: &InstallerCore, target: &Path, port: u16, coop: bool, tun: std::net::Ipv4Addr) -> Result<String> {
+    let token = start_or_reuse(core, target, port, coop, false)?;
     // Only advertise a Steam room if its real game socket accepts the tunnel address.
     let reachable = (|| -> Result<bool> {
         let sockets = get_sockets_info(AddressFamilyFlags::IPV4, ProtocolFlags::UDP)?;
@@ -271,14 +281,32 @@ pub(crate) fn start_for_steam(target: &Path, port: u16, coop: bool, tun: std::ne
     match reachable {
         Ok(true) => Ok(token),
         result => {
-            stop_for_steam(target, port, coop, &token)?;
+            stop_for_steam(core, target, port, coop, &token)?;
             result?;
             bail!("专服 UDP {port} 没有监听通配 IPv4 或房主 TUN 地址 {tun}");
         }
     }
 }
 
-fn start_or_reuse(target: &Path, port: u16, coop: bool, reuse: bool) -> Result<String> {
+fn receipt(core: &InstallerCore, token: &str) -> Result<PathBuf> {
+    let id = Uuid::parse_str(token)?;
+    let dir = core.installer_home.join("profile-runtime");
+    ordinary(&dir, true)?;
+    Ok(dir.join(format!("fixed-{id}.json")))
+}
+
+fn revoke(core: &InstallerCore, owner: &Owner) -> Result<()> {
+    if !core.installer_home.join("profile-runtime").try_exists()? { return Ok(()); }
+    let path = receipt(core, &owner.token)?;
+    if path.try_exists()? {
+        ordinary(&path, false)?;
+        fs::remove_file(path)?;
+        core.log("[FIXED-SPAWN] room-retired");
+    }
+    Ok(())
+}
+
+fn start_or_reuse(core: &InstallerCore, target: &Path, port: u16, coop: bool, reuse: bool) -> Result<String> {
     let room = room_path(target, port)?;
     let room = if coop { coop_path(target, port) } else { room };
     ensure!(
@@ -298,8 +326,18 @@ fn start_or_reuse(target: &Path, port: u16, coop: bool, reuse: bool) -> Result<S
                 game_has_port(target, owner.pid, port)?,
                 "此房间进程仍在切图，请稍后重试"
             );
+            let proof = receipt(core, &owner.token)?;
+            ensure!(proof.is_file(), "[FIXED-SPAWN] room-unregistered：请先关闭旧房间再重新开房");
+            let (account, signer) = profile(core, target)?;
+            ordinary(&proof, false)?;
+            let value: serde_json::Value = serde_json::from_slice(&fs::read(proof)?)?;
+            let expected = room_attestation::sign(&signer, &format!("fixed-v1:{}", owner.pid),
+                &Uuid::parse_str(&owner.token)?.to_string(), &account, value["verifier"].as_str().unwrap_or_default());
+            ensure!(value["pid"] == owner.pid && value["owner"] == account && value["signature"] == expected,
+                "固定房的账号或档案服务已变更，请关闭房间后重新开启");
             return Ok(owner.token);
         }
+        revoke(core, &owner)?;
         fs::remove_file(room.join(STATE))?;
     }
     ensure!(
@@ -313,9 +351,16 @@ fn start_or_reuse(target: &Path, port: u16, coop: bool, reuse: bool) -> Result<S
         ("Warehouse".to_owned(), PVP_MODE.to_owned(), 0)
     };
     let baseline = log_ends(&room)?;
-    let token = Uuid::new_v4().simple().to_string();
+    let (account, signer) = profile(core, target)?;
+    let choice = Uuid::new_v4();
+    let token = choice.simple().to_string();
+    let path = receipt(core, &token)?;
+    let grant = spawn_room::Grant::issue(choice, account.clone(), &token, &signer)?;
     // 游戏按启动工作目录查找相对资源，房间必须与原 ServerLauncher 同级。
-    let mut child = hidden_command(target.join(WRAPPER))
+    let mut cmd = hidden_command(target.join(WRAPPER));
+    spawn_room::clear(&mut cmd);
+    grant.attach(&mut cmd);
+    let mut child = cmd.env("BRT_SHARED_ROOM", "1")
         .current_dir(&room)
         .arg("-cli")
         .arg(format!("-serverid={token}"))
@@ -333,12 +378,16 @@ fn start_or_reuse(target: &Path, port: u16, coop: bool, reuse: bool) -> Result<S
         let mut proof = File::create_new(&state)?;
         proof.write_all(&serde_json::to_vec(&owner)?)?;
         proof.sync_all()?;
+        write_room_value(&path, &grant.fixed_proof(owner.pid, &signer))?;
+        core.log(format!("[FIXED-SPAWN] room-registered choice={choice} port={port}"));
         let started = Instant::now();
         while started.elapsed() < DEADLINE {
             if let Some(status) = child.try_wait()? {
                 bail!("固定服启动器已退出，退出码 {status}");
             }
             if startup_log(&room, &baseline, &map, &mode)? && game_has_port(target, owner.pid, port)? {
+                ensure!(spawn_room::active_owner().as_ref() == Some(&account), "开房期间 Steam 账号已切换");
+                core.log("[FIXED-SPAWN] 专服配件回读见 logs/BRT-archive-<PID>.log：born-weapon same=0 表示当次回读不匹配，same=1 表示匹配");
                 if coop {
                     write_room_value(&room.join("rotation.json"), &serde_json::json!(turn + 1))?;
                 }
@@ -356,6 +405,7 @@ fn start_or_reuse(target: &Path, port: u16, coop: bool, reuse: bool) -> Result<S
             kill_pids(&[child.id()])?;
             child.wait()?;
         }
+        revoke(core, &owner)?;
         if state.try_exists()? {
             fs::remove_file(state)?;
         }
@@ -363,19 +413,19 @@ fn start_or_reuse(target: &Path, port: u16, coop: bool, reuse: bool) -> Result<S
     result.map(|_| owner.token)
 }
 
-pub(crate) fn stop(target: &Path, port: u16) -> Result<bool> {
+pub(crate) fn stop(core: &InstallerCore, target: &Path, port: u16) -> Result<bool> {
     let room = room_path(target, port)?;
-    let pvp = stop_room(target, &room, None)?;
-    let coop = stop_room(target, &coop_path(target, port), None)?;
+    let pvp = stop_room(core, target, &room, None)?;
+    let coop = stop_room(core, target, &coop_path(target, port), None)?;
     Ok(pvp || coop)
 }
 
-pub(crate) fn stop_for_steam(target: &Path, port: u16, coop: bool, token: &str) -> Result<bool> {
+pub(crate) fn stop_for_steam(core: &InstallerCore, target: &Path, port: u16, coop: bool, token: &str) -> Result<bool> {
     let room = if coop { coop_path(target, port) } else { room_path(target, port)? };
-    stop_room(target, &room, Some(token))
+    stop_room(core, target, &room, Some(token))
 }
 
-fn stop_room(target: &Path, room: &Path, token: Option<&str>) -> Result<bool> {
+fn stop_room(core: &InstallerCore, target: &Path, room: &Path, token: Option<&str>) -> Result<bool> {
     if !room.try_exists()? {
         return Ok(false);
     }
@@ -388,6 +438,7 @@ fn stop_room(target: &Path, room: &Path, token: Option<&str>) -> Result<bool> {
     if ours {
         kill_pids(&[owner.pid])?;
     }
+    revoke(core, &owner)?;
     fs::remove_file(room.join(STATE))?;
     Ok(ours)
 }

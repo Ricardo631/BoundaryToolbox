@@ -20,7 +20,7 @@ use super::{LaunchFiles, hidden_command, kill_pids, path_match_key};
 
 mod map_choice;
 pub(in crate::core) mod auto_room;
-pub(in crate::core::runtime_ops) mod spawn_room;
+pub(in crate::core) mod spawn_room;
 pub(crate) use map_choice::{DifficultyChoice, MapChoice};
 
 const DIFFICULTIES: [(&str, &str); 3] = [

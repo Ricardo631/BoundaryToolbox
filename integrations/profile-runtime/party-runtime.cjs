@@ -49,11 +49,21 @@ function runtime(protobuf,wrap,json,env=process.env,services={}){
         prove:(...args)=>services.spawn.prove(...args),sync:(id,doc)=>services.spawn.sync(id,doc),forget:id=>services.spawn?.forget(id),
         launch:(mode,ids,signal)=>c.staticRoom ? services.spawn.startStatic(c.staticRoom,c.localId,ids,c.gameServerIP,signal) : launchShared(c,hostRpc,services.readRoom,services.spawn,({'EASY BOT':'Rush_PVE_Easy','NORMAL BOT':'Rush_PVE_Normal','HARD BOT':'Rush_PVE_Hard'})[mode]??mode,ids,signal)
       });
+      if (shared) services.spawn?.pairFixed(Object.keys(c.peers));
     } catch {
       c=undefined;
       console.warn('[PARTY] private link disabled: check party.local.json and active Steam account');
     }
   }
+  // -match 直连可能没有大厅 RPC；仅向已配对的房主回送本机连接证明。
+  let direct;
+  function directWitness(room,key){
+    if (c?.role!=='guest' || hostRpc && !hostRpc.destroyed) throw Error();
+    if (!direct) direct=link.guest(c,persona(env.BRT_PARTY_PERSONA),()=>{},()=>{direct=undefined;},
+      ()=>services.spawn.exportSnapshot(c.localId));
+    direct.prove(room,key);
+  }
+  if (c?.role==='guest') services.spawn?.setWitness(directWitness);
   const bound=new WeakMap();
   function unbind(socket){const old=bound.get(socket);bound.delete(socket);old?.close();}
   function bind(socket){
@@ -82,13 +92,14 @@ function runtime(protobuf,wrap,json,env=process.env,services={}){
     bound.set(socket,entry);
     if(own && c.role==='guest'){
       if(hostRpc && !hostRpc.destroyed){entry.offline=true;return;}
+      direct?.close();direct=undefined;
       hostRpc=socket;
       const peer=link.guest(c,localName,emit,()=>{
         if(bound.get(socket)!==entry)return;
         console.warn('[PARTY] relay disconnected; rebind required');
         for(const [i,call] of entry.pending)emit({id:i,op:call.op,type:'Empty',body:{},error:2});
         entry.offline=true;entry.size=0;
-      },services.spawn?()=>services.spawn.exportSnapshot(id):undefined); entry.call=peer.call;entry.close=()=>{if(hostRpc===socket)hostRpc=null;peer.close();};
+      },services.spawn?()=>services.spawn.exportSnapshot(id):undefined); entry.call=peer.call;entry.close=()=>{if(hostRpc===socket){hostRpc=null;services.spawn?.setWitness(directWitness);}peer.close();};
       services.spawn?.setWitness((r,k)=>{if(bound.get(socket)!==entry)throw Error();peer.prove(r,k);});
     }else{
       // 旧 gate 可维持单人模板，但不能登记为共享服务上的在线好友。

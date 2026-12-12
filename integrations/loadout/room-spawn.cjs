@@ -234,9 +234,54 @@ function installRoomSpawn(app, getStore, type, configured = process.env.BRT_SPAW
     let local;
     const peers=new Map(), challenges=new Map(), witnesses=new Map();
     let witness;
+    // 固定专服可先于大厅或房客启动。每次请求复核签名回执与启动器存活状态，
+    // 不复用自动匹配的 local 槽，也不把房间 bearer 写到回执。
+    const fixed = new Map();
+    const fs = require('node:fs'), path = require('node:path');
+    const lease = path.basename(path.dirname(__dirname)) === 'apps' &&
+        require('./native-menu.cjs').roomFileFor(__dirname);
+    const paired = new Set();
+    function fixedRoom(id) {
+        if (!lease || typeof id !== 'string' || !id.startsWith('pve-') || !uuid.test(id.slice(4))) return;
+        const cached = fixed.get(id);
+        try {
+            const file = path.join(path.dirname(lease), 'fixed-' + id.slice(4) + '.json');
+            const info = fs.lstatSync(file);
+            if (!info.isFile() || info.nlink !== 1 || info.size > 1024 || !signingKey) throw Error();
+            const {pid, owner, verifier, signature} = JSON.parse(fs.readFileSync(file, 'utf8'));
+            if (!Number.isSafeInteger(pid) || pid <= 0 || pid > 0xffffffff || !account(owner) ||
+                owner !== process.env.BRT_PARTY_OWNER || !/^[a-f0-9]{64}$/.test(verifier) ||
+                !/^[a-f0-9]{64}$/.test(signature)) throw Error();
+            const run = 'fixed-v1:' + pid;
+            const mac = crypto.createHmac('sha256', signingKey)
+                .update(['brt-local-room-v1',run,id.slice(4),owner,verifier].join('\n')).digest();
+            if (!crypto.timingSafeEqual(mac, Buffer.from(signature,'hex'))) throw Error();
+            process.kill(pid, 0);
+            if (cached) {
+                if (cached.signature !== signature) throw Error();
+                return cached;
+            }
+            const room = {id, run, owner, signature, verifier:Buffer.from(verifier,'hex'), fixed:true,
+                members:new Set([owner]), sessions:new Map(), accounts:new Map(), logins:new Map(),
+                challenges:new Map(), witnesses:new Map()};
+            fixed.set(id,room);
+            room.timer = setInterval(() => fixedRoom(id), 1000).unref();
+            trace(room,'room-registered');
+            return room;
+        } catch {
+            if (cached) {
+                clearInterval(cached.timer);
+                fixed.delete(id);
+                trace(cached,'room-retired');
+            }
+        }
+    }
     app.post('/api/brt/v1/party/witness',(req,res)=>{
         const {roomId:id,connectionId:key}=req.body??{};
-        if(!['127.0.0.1','::1','::ffff:127.0.0.1'].includes(req.socket.remoteAddress)||typeof id!=='string'||!id.startsWith('pve-')||!uuid.test(id.slice(4))||!uuid.test(key)||!witness)return res.status(403).end();
+        if(!['127.0.0.1','::1','::ffff:127.0.0.1'].includes(req.socket.remoteAddress)||typeof id!=='string'||!id.startsWith('pve-')||!uuid.test(id.slice(4))||!uuid.test(key))return res.status(403).end();
+        const hosted = fixedRoom(id);
+        if (hosted) return res.status(registerLocal.prove(hosted.owner,id,key) ? 204 : 403).end();
+        if (!witness) return res.status(403).end();
         try{witness(id,key);res.status(204).end();}catch{res.status(403).end();}
     });
     function exportSnapshot(player) {
@@ -293,7 +338,7 @@ function installRoomSpawn(app, getStore, type, configured = process.env.BRT_SPAW
         return local;
     }
     function trace(room, event, life) {
-        if (room?.owner) console.log('[PVE-SPAWN] ' + JSON.stringify({run:room.run,choice:room.id.slice(4), event, life}));
+        if (room?.owner) console.log((room.fixed ? '[FIXED-SPAWN] ' : '[PVE-SPAWN] ') + JSON.stringify({run:room.run,choice:room.id.slice(4), event, life}));
     }
     function registerLocal(choice, owner, proof, run, live) {
         if (!uuid.test(choice) || !account(owner) || owner !== proof?.owner || typeof proof.verifier !== 'string' ||
@@ -316,15 +361,18 @@ function installRoomSpawn(app, getStore, type, configured = process.env.BRT_SPAW
     const cutoff = 2 * 60 * 60 * 1000;
     app.post('/api/brt/v1/rooms/:room/spawn/:op', (req, res) => {
         res.set('Cache-Control', 'no-store');
+        let room;
         try {
             const supplied = /^Bearer ([0-9a-f]{64})$/.exec(req.headers.authorization || '');
             if (!['127.0.0.1', '::1', '::ffff:127.0.0.1'].includes(req.socket.remoteAddress) || !supplied) fail(403, 'room-auth-required');
             const configuredRoom=rooms.get(req.params.room);
-            const room = local?.id===req.params.room ? current() : configuredRoom?.reserved ? undefined : configuredRoom;
+            room = local?.id===req.params.room ? current() : configuredRoom?.reserved ? undefined : configuredRoom ?? fixedRoom(req.params.room);
+            if (!room && req.params.room.startsWith('pve-')) console.warn('[SPAWN] room-unregistered');
             if (!room || !crypto.timingSafeEqual(room.verifier, digest(supplied[1]))) fail(403, 'room-auth-required');
             const now = Date.now(), body = req.body;
+            const pending = room.challenges ?? challenges, proven = room.witnesses ?? witnesses;
             function admitted(id) {
-                if(room.members && witnesses.get(id)!==body.connectionId)fail(403,'game-connection-not-proven');
+                if(room.members && proven.get(id)!==body.connectionId)fail(403,'game-connection-not-proven');
                 if(!room.owner || (room.members ? !room.members.has(id) : room.owner!==id))fail(403,'wrong-local-player');
                 return remote(room,id);
             }
@@ -341,16 +389,18 @@ function installRoomSpawn(app, getStore, type, configured = process.env.BRT_SPAW
             case 'challenge': {
                 shape(body,['connectionId','authenticatedSteamId']);
                 const id=body.authenticatedSteamId,key=body.connectionId;
+                // 配对名单只允许发起挑战；取得快照仍需通过 PSK 和连接证明。
+                if (room.fixed && account(id) && uuid.test(key) && paired.has(id)) room.members.add(id);
                 if(!room.members?.has(id)||!uuid.test(key))fail(403,'not-a-shared-member');
-                if(witnesses.get(id)===key)return res.json({verified:true});
-                for(const [k,v] of challenges)if(v.until<=now)challenges.delete(k);
-                if(challenges.size>=32 && !challenges.has(key))fail(429,'challenge-limit');
-                const old=challenges.get(key);if(old && old.id!==id)fail(403,'wrong-member');
-                if(!old)challenges.set(key,{id,until:now+30000});
+                if(proven.get(id)===key)return res.json({verified:true});
+                for(const [k,v] of pending)if(v.until<=now)pending.delete(k);
+                if(pending.size>=32 && !pending.has(key))fail(429,'challenge-limit');
+                const old=pending.get(key);if(old && old.id!==id)fail(403,'wrong-member');
+                if(!old)pending.set(key,{id,until:now+30000});
                 return res.json({verified:false});
             }
             case 'career-settle': {
-                if (!room.owner || room !== current() || room.owner !== body?.player || room.members && (!room.members.has(room.owner)||witnesses.get(room.owner)!==body?.connectionId)) fail(403, 'wrong-local-player');
+                if (!room.owner || (!room.fixed && room !== current()) || room.owner !== body?.player || room.members && (!room.members.has(room.owner)||proven.get(room.owner)!==body?.connectionId)) fail(403, 'wrong-local-player');
                 const {connectionId,...record}=body;
                 if(!room.members && connectionId!==undefined)fail(400,'invalid-career-fields');
                 require('./career.cjs').settlement({...room,loginSession:room.logins.get(room.owner)?.session},record);
@@ -363,6 +413,7 @@ function installRoomSpawn(app, getStore, type, configured = process.env.BRT_SPAW
                     fail(400, 'invalid-birth-request');
                 const selected = spawnSelection(body.selection);
                 const loadout = selectedLoadout(getStore(), type(), player, selected, room.owner, snapshotDoc);
+                if (room.fixed) trace(room,'birth-plan-returned',body.life);
                 return res.json({ version:1, roomId:room.id, connectionId:body.connectionId,
                     authenticatedSteamId:player, life:body.life, loadout });
             }
@@ -430,7 +481,7 @@ function installRoomSpawn(app, getStore, type, configured = process.env.BRT_SPAW
                 shape(body, req.params.op === 'prepare' ? ['connectionId', 'life', 'selection'] : ['connectionId']);
                 const member = room.sessions.get(body.connectionId);
                 if (!member || member.closed || room.accounts.get(member.player) !== body.connectionId) fail(403, 'inactive-member');
-                if(room.members && witnesses.get(member.player)!==body.connectionId)fail(403,'inactive-member');
+                if(room.members && proven.get(member.player)!==body.connectionId)fail(403,'inactive-member');
                 const remoteDoc=remote(room,member.player);
                 member.touched = now;
                 if (leave) { member.closed = true; room.accounts.delete(member.player); break; }
@@ -448,7 +499,7 @@ function installRoomSpawn(app, getStore, type, configured = process.env.BRT_SPAW
                 const signature = JSON.stringify(selected);
                 const deliver = value => {
                     if (room.owner) res.once('finish', () => {
-                        if (!member.closed && local === room && (member.sentLife || 0) < value.life) {
+                        if (!member.closed && (local === room || fixed.get(room.id) === room) && (member.sentLife || 0) < value.life) {
                             member.sentLife = value.life; trace(room, 'loadout-returned', value.life);
                         }
                     });
@@ -468,6 +519,11 @@ function installRoomSpawn(app, getStore, type, configured = process.env.BRT_SPAW
             }
             return res.status(204).end();
         } catch (error) {
+            if (room?.fixed) {
+                const reason = error.status ? error.message : 'spawn-service-failed';
+                trace(room, ['birth-plan','prepare','session-menu'].includes(req.params.op)
+                    ? 'loadout-unavailable:' + reason : 'rejected:' + reason);
+            }
             return res.status(error.status || 500).json({ error: error.status ? error.message : 'spawn-service-failed' });
         }
     });
@@ -512,16 +568,23 @@ function installRoomSpawn(app, getStore, type, configured = process.env.BRT_SPAW
             live:()=>!signal.aborted && Date.now()<until, timer:setInterval(current,1000).unref()};
         return address;
     };
+    registerLocal.pairFixed=ids=>{for (const id of ids) if (account(id)) paired.add(id);};
     registerLocal.setWitness=fn=>{witness=fn;};
     registerLocal.prove=(id,roomId,connectionId)=>{
-        const room=current(), pending=challenges.get(connectionId);
-        if(room?.id!==roomId || !room.members?.has(id) || !pending || pending.id!==id || pending.until<=Date.now())return false;
-        challenges.delete(connectionId);witnesses.set(id,connectionId);return true;
+        const room=local?.id===roomId ? current() : fixedRoom(roomId);
+        const queue=room?.challenges ?? challenges, pending=queue.get(connectionId);
+        if(room?.id!==roomId || (room.fixed && id!==room.owner && !peers.has(id)) || !room.members?.has(id) || !pending || pending.id!==id || pending.until<=Date.now())return false;
+        queue.delete(connectionId);(room.witnesses ?? witnesses).set(id,connectionId);return true;
     };
     registerLocal.exportSnapshot=exportSnapshot;
     registerLocal.sync=(id,doc)=>peers.set(id,validate(id,doc));
     registerLocal.forget=id=>{
         peers.delete(id);witnesses.delete(id);for(const [key,v] of challenges)if(v.id===id)challenges.delete(key);
+        for(const room of fixed.values()) {
+            room.members.delete(id);room.witnesses.delete(id);room.accounts.delete(id);
+            for(const [k,v] of room.challenges)if(v.id===id)room.challenges.delete(k);
+            for(const [k,v] of room.sessions)if(v.player===id)room.sessions.delete(k);
+        }
         if(local?.members?.delete(id)){
             local.logins.delete(id);local.accounts.delete(id);
             for(const [key,m] of local.sessions)if(m.player===id)local.sessions.delete(key);

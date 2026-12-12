@@ -5,19 +5,19 @@ use sha2::{Digest, Sha256};
 use std::process::Command;
 use uuid::Uuid;
 use windows::Win32::Security::Cryptography::{BCRYPT_USE_SYSTEM_PREFERRED_RNG, BCryptGenRandom};
-pub(in crate::core::runtime_ops) use crate::core::local_profile::legacy_client::active_owner;
+pub(in crate::core) use crate::core::local_profile::legacy_client::active_owner;
 
 const ROOM: &str = "BRT_LOCAL_SPAWN_ROOM";
 const TOKEN: &str = "BRT_LOCAL_SPAWN_TOKEN";
 
-pub(in crate::core::runtime_ops) fn clear(cmd: &mut Command) {
+pub(in crate::core) fn clear(cmd: &mut Command) {
     cmd.env_remove("BRT_PARTY_CONFIG").env_remove("BRT_SHARED_ROOM").env_remove(ROOM)
         .env_remove(TOKEN)
         .env_remove("BRT_SPAWN_ROOMS")
         .env_remove(room_attestation::ENV);
 }
 
-pub(in crate::core::runtime_ops) struct Grant {
+pub(in crate::core) struct Grant {
     room: String,
     token: String,
     verifier: String,
@@ -27,7 +27,7 @@ pub(in crate::core::runtime_ops) struct Grant {
 }
 
 impl Grant {
-    pub(in crate::core::runtime_ops) fn issue(
+    pub(in crate::core) fn issue(
         choice: Uuid,
         owner: String,
         run: &str,
@@ -50,7 +50,7 @@ impl Grant {
         })
     }
 
-    pub(in crate::core::runtime_ops) fn restrict(mut self, run: &str, choice: Uuid, signer: &[u8;32], mut members: Vec<String>) -> Result<Self> {
+    pub(in crate::core) fn restrict(mut self, run: &str, choice: Uuid, signer: &[u8;32], mut members: Vec<String>) -> Result<Self> {
         use hmac::{Hmac, Mac};
         members.sort();
         anyhow::ensure!((2..=10).contains(&members.len()) && members.windows(2).all(|w| w[0]!=w[1]) &&
@@ -62,13 +62,20 @@ impl Grant {
         Ok(self)
     }
 
-    pub(in crate::core::runtime_ops) fn attach(&self, cmd: &mut Command) {
+    pub(in crate::core) fn attach(&self, cmd: &mut Command) {
         if self.members.is_some() { cmd.env("BRT_SHARED_ROOM","1"); }
         cmd.env(ROOM, &self.room).env(TOKEN, &self.token);
     }
 
+    // 固定房没有自动匹配的控制连接，签名额外绑定启动器 PID；只落盘校验值。
+    pub(in crate::core) fn fixed_proof(&self, pid: u32, signer: &[u8; 32]) -> serde_json::Value {
+        let run = format!("fixed-v1:{pid}");
+        let signature = room_attestation::sign(signer, &run, &self.room[4..], &self.owner, &self.verifier);
+        serde_json::json!({"pid":pid, "owner":self.owner, "verifier":self.verifier, "signature":signature})
+    }
+
     // 校验值经原有已核验的控制连接返回，绝不把可重放的 bearer 给大厅。
-    pub(in crate::core::runtime_ops) fn proof(&self) -> serde_json::Value {
+    pub(in crate::core) fn proof(&self) -> serde_json::Value {
         let mut value=serde_json::json!({"verifier": self.verifier, "owner": self.owner, "signature": self.signature});
         if let Some(ids)=&self.members { value["members"]=serde_json::json!(ids); }
         value

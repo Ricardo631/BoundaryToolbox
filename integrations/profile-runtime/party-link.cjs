@@ -107,6 +107,6 @@ function guest(c,name,emit,lost,snapshot){
     if(msg.kind==='refresh'){sync(msg.nonce);return;}
     emit(msg);
   });
-  return {prove:(roomId,connectionId)=>{if(!ready)throw Error('Disconnected');send(sock,{kind:'witness',roomId,connectionId});},call(m){if(ready){if(['Ready','StartUnityMatchmaking'].includes(m.op))sync();send(sock,m);}else if(queue.length<16)queue.push(m);else sock.destroy();},close(){sock.destroy();}};
+  return {prove:(roomId,connectionId)=>{if(!ready)throw Error('Disconnected');sync();send(sock,{kind:'witness',roomId,connectionId});},call(m){if(ready){if(['Ready','StartUnityMatchmaking'].includes(m.op))sync();send(sock,m);}else if(queue.length<16)queue.push(m);else sock.destroy();},close(){sock.destroy();}};
 }
 module.exports={hub,guest,valid};

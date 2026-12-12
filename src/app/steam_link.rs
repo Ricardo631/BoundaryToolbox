@@ -316,7 +316,7 @@ pub(super) fn session(
                         format_port_conflicts(&conflicts)
                     );
                     if let Mode::Host(p, coop) = mode {
-                        let token = core::fixed_host::start_for_steam(target, p, coop, host)?;
+                        let token = core::fixed_host::start_for_steam(core, target, p, coop, host)?;
                         owned = Some((p, coop, token));
                     }
                     if stop.load(Ordering::Acquire) {
@@ -345,7 +345,7 @@ pub(super) fn session(
     })();
     drop(child);
     if let Some((p, coop, token)) = owned {
-        core::fixed_host::stop_for_steam(target, p, coop, &token)
+        core::fixed_host::stop_for_steam(core, target, p, coop, &token)
             .context("回收本次 Steam 专服失败")?;
     }
     work

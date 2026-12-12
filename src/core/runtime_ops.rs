@@ -384,7 +384,7 @@ impl InstallerCore {
         }
     }
 
-    fn launch_login_server(&self, files: &LaunchFiles) -> Result<Option<String>> {
+    pub(super) fn launch_login_server(&self, files: &LaunchFiles) -> Result<Option<String>> {
         let _guard = PROFILE_START.lock().map_err(|_| anyhow::anyhow!("档案服务启动锁不可用"))?;
         if local_profile::running_managed_pid(&self.installer_home, files)?.is_some() {
             return Ok(None);
