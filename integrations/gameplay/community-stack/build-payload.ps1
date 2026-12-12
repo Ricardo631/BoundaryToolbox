@@ -10,6 +10,9 @@ param(
     [switch]$IncludeNativeArchive,
     [switch]$IncludeFirstLoadout,
     [switch]$IncludePveLayers,
+    # 仅用于本机覆盖工程默认的 v145；不传时行为与原来一致。
+    [string]$MSBuildPath = '',
+    [string]$PlatformToolset = '',
     [ValidatePattern('^[a-zA-Z0-9_-]{1,32}$')][string]$BuildLabel = 'live34'
 )
 $ErrorActionPreference = 'Stop'
@@ -199,11 +202,22 @@ foreach ($file in $inputs) { if (!(Test-Path -LiteralPath (Join-Path $top $file)
 $manifest.translationUnits = $inputs
 $manifestPath = Join-Path $out 'build-manifest.json'
 $manifest | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $manifestPath -Encoding utf8
-$msbuild = 'C:\Program Files\Microsoft Visual Studio\2022\BuildTools\MSBuild\Current\Bin\MSBuild.exe'
-if (!(Test-Path -LiteralPath $msbuild)) { throw 'MSBuild is unavailable.' }
+$msbuild = $MSBuildPath
+if (!$msbuild -or !(Test-Path -LiteralPath $msbuild)) {
+    $msbuild = 'C:\Program Files\Microsoft Visual Studio\2022\BuildTools\MSBuild\Current\Bin\MSBuild.exe'
+}
+if (!(Test-Path -LiteralPath $msbuild)) {
+    $vswhere = 'C:\Program Files (x86)\Microsoft Visual Studio\Installer\vswhere.exe'
+    if (Test-Path -LiteralPath $vswhere) {
+        $msbuild = @(& $vswhere -latest -products * -requires Microsoft.Component.MSBuild -find 'MSBuild\**\Bin\MSBuild.exe' 2>$null) |
+            Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -First 1
+    }
+}
+if (!$msbuild -or !(Test-Path -LiteralPath $msbuild)) { throw 'MSBuild is unavailable.' }
 $binaryDirectory = Join-Path $out 'bin'
 $intermediateDirectory = Join-Path $out 'obj'
 $arguments = @($project, '/nologo', '/m:2', '/t:Build', '/p:Configuration=Release', '/p:Platform=x64', "/p:OutDir=$binaryDirectory\", "/p:IntDir=$intermediateDirectory\", '/v:minimal', '/clp:ErrorsOnly', '/fl', "/flp:logfile=$out\msbuild.log;verbosity=normal;encoding=UTF-8")
+if ($PlatformToolset) { $arguments += "/p:PlatformToolset=$PlatformToolset" }
 $manifest.command = @($msbuild) + $arguments
 $manifest | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $manifestPath -Encoding utf8
 & $msbuild @arguments

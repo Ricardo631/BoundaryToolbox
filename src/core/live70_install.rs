@@ -4,7 +4,7 @@ use std::{fs, io, os::windows::ffi::OsStrExt, path::{Path, PathBuf}};
 use uuid::Uuid;
 use windows::{Win32::Storage::FileSystem::{ReplaceFileW, REPLACE_FILE_FLAGS}, core::PCWSTR};
 
-pub(super) const SHA: &str = "4b6e5dafcbb45058ee5a9562cd2a12ea6ff50e067e8a806e40a17730d602ff36";
+pub(super) const SHA: &str = "4a1fac133720891fc2cacfb69cf07440e78f32c9640accd4b5861ac014142b3f";
 const RETAIL: &str = "181c49ffb522b3eb01014c84fd9d3a2a5c0b66ae80a6a6addff4bdd6f8125843";
 
 pub(super) fn validated_bundle(runtime: &Path, target: &Path) -> Result<PathBuf> {
