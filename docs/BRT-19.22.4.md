@@ -8,13 +8,13 @@
 | --- | --- |
 | 工具箱版本 | **19.22.4**（`Cargo.toml` / `Cargo.lock` / Windows 资源版本） |
 | 玩家包 | `BRT-19.22.4-preview-win64.zip` |
-| 玩法组件 | `components/gameplay/live70/Payload.dll`，1,727,488 字节 |
-| 组件 SHA-256 | `4a1fac133720891fc2cacfb69cf07440e78f32c9640accd4b5861ac014142b3f` |
+| 玩法组件 | `components/gameplay/live71a/Payload.dll`，1,727,488 字节 |
+| 组件 SHA-256 | `ffbc86f85e866a906e2284040d0850c3efba6e908dadd77c3d19526f6d2e26a0` |
 | 上游固定源码 | `74c68ac3e6007c36248c442a281c2b7b831cc53a` |
 | 组件补丁集合 | 19.22.3 的 35 份 + 本版 3 份 = **38 份** |
 | 头文件 | 50 份 + 3 份 = **53 份** |
-| 构建标记 | `[BRT-PAYLOAD] live70 … patches=38 … naval-balance=1 naval-spawn=1 naval-hud=1` |
-| 组件固定值 | `tools/live70.sha256` 与 `src/core/live70_install.rs` 的 `SHA` 同步更新 |
+| 构建标记 | `[BRT-PAYLOAD] live71a … patches=38 … naval-balance=1 naval-spawn=1 naval-hud=1` |
+| 组件固定值 | `tools/live71a.sha256` 与 `src/core/live71a_install.rs` 的 `SHA` 同步更新 |
 
 ## 三项修复（来自 19.20.71）
 
@@ -57,11 +57,17 @@
 1. **补丁链**：38 份补丁按序 `git apply --check` 全部通过；新增三个模块排在 `community-party-spawn` 之后。
 2. **编译**：MSBuild 17.14.37906 + MSVC 14.44（`v143`；上游工程默认 `v145`），`/std:c++latest /permissive-`，0 error。
 3. **警告**：与 19.22.3 基线逐项一致，共 562 条（`C4309` 270、`C4369` 270、`C4244` 18、`C4834` 2、`MSB8029` 2），无新增，且没有一条涉及 `Naval*`。
-4. **A/B 对比**：同一源码树、同一 `-BuildLabel live70` 的 19.22.3 基线 DLL 为 1,708,032 字节（SHA-256 `7c4e75ec1047f4970ef504e224d582fc6832be510717cee83e8ecfb3bacbd8ae`），加入三项修复后为 1,727,488 字节（SHA-256 `4a1fac133720891fc2cacfb69cf07440e78f32c9640accd4b5861ac014142b3f`，+19,456）。MSVC 输出不是逐字节可复现的，与 19.22.3 已发布组件（1,703,936 字节）大小不同属正常，功能差异只来自本版三项修复。
+4. **A/B 对比**：同一源码树的 19.22.3 基线（35 份补丁、`-BuildLabel live70`）DLL 为 1,708,032 字节，加入三项修复后为 1,727,488 字节（+19,456）。MSVC 输出不是逐字节可复现的，与 19.22.3 已发布组件（1,703,936 字节）大小不同属正常，功能差异只来自本版三项修复。
 5. **导出表**：两份 DLL 的导出均为 4 个符号且完全一致，安装器与启动器依赖的模块契约未变。
 6. **标记**：`patches=38 … naval-balance=1 naval-spawn=1 naval-hud=1` 已写入 DLL 的 server 与 client 两路日志字符串。
+7. **安装链路**：`cargo test --release --bin BRT offline_install_repeat_and_repair -- --ignored`（`BRT_COMPONENTS` 指向本版解压包）通过：首次安装 945 个文件、重复安装「无需修复」、删表后「修复完成」，安装后 `Payload.dll` 哈希等于固定值。
 
-未做：实机对局复核（19.20.71 当时同样未做）。
+## 实机复核与组件更名
+
+- 19.22.4 首次发布的组件（`live70` 名、SHA-256 `4a1fac13…`）已由发布负责人实机复核：三项登舰修复均成功加载并生效。
+- 复核后按要求把组件名称由 `live70` 改为 `live71a`，同步改动：包内目录 `components/gameplay/live71a/`、固定值文件 `tools/live71a.sha256`、Rust 模块 `src/core/live71a_install.rs`、安装提示与打包脚本参数 `-Live71aComponent`、构建标签 `-BuildLabel live71a`。
+- 补丁集与头文件未变（38 份补丁、53 个头文件，全部哈希同上），因此行为与已复核版本一致；组件因重新构建产生新的 SHA-256 `ffbc86f8…`，已在固定值中更新。
+- 版本号保持 19.22.4（按发布决定，不递增），玩家包重新生成并覆盖 `D:\1\BRT相关` 下的同名产物。
 
 ## 与 19.20.71 的功能模块差别
 
@@ -80,7 +86,7 @@
 
 | 方向 | 内容 |
 | --- | --- |
-| 19.22.x 新增 | Steam 联机与原生菜单会话（`src/app/steam_link.rs`、`steam_controller.rs`、`steam_instance.rs`）、离线环境安装（`core/live70_install.rs`）、防火墙规则（`core/firewall.rs`）、应用内更新与设置动作（`app/apply_update.ps1`、`app/settings_actions.rs`）、房主生涯结算与 Party 房 |
+| 19.22.x 新增 | Steam 联机与原生菜单会话（`src/app/steam_link.rs`、`steam_controller.rs`、`steam_instance.rs`）、离线环境安装（`core/live71a_install.rs`）、防火墙规则（`core/firewall.rs`）、应用内更新与设置动作（`app/apply_update.ps1`、`app/settings_actions.rs`）、房主生涯结算与 Party 房 |
 | 19.20.71 有、19.22.x 移除 | VNT/Tailscale 组网（`vnt_platform.rs`、`app/vnt_*`、`steam_directory.rs`、好友房/好友邀请/公开房/服务器列表）、`core/live45_install.rs`~`live47_install.rs`、`core/obsolete_components.rs` 等 |
 
 因此 19.22.4 的联机路径是 Steam 大厅 + Party 房，不再有 19.20.71 的 VNT/Tailscale 房间；登舰修复本身只作用于玩法 DLL，与联机路径无关。
@@ -89,7 +95,7 @@
 
 ```powershell
 pwsh -File integrations/gameplay/community-stack/build-payload.ps1 `
-  -SourceRoot <固定的 74c68ac 源码树> -OutputDirectory <新目录> -Version main -BuildLabel live70 `
+  -SourceRoot <固定的 74c68ac 源码树> -OutputDirectory <新目录> -Version main -BuildLabel live71a `
   -IncludeBirthTrace -IncludePreorderReady -IncludeOwnerGameplay -IncludeNativeArchive `
   -IncludeFirstLoadout -IncludePveLayers -PlatformToolset v143
 ```
@@ -101,17 +107,17 @@ pwsh -File integrations/gameplay/community-stack/build-payload.ps1 `
 ```powershell
 cargo build --release --locked --bin BRT
 pwsh -File tools/package-preview.ps1 -OutputDirectory D:\1\BRT相关 `
-  -Live70Component <构建出的 Payload.dll> `
+  -Live71aComponent <构建出的 Payload.dll> `
   -OfflineDirectory D:\1\BRT相关\BRT-19.22.2-preview-win64\components\offline `
   -SteamLinkDirectory D:\1\BRT相关\BRT-19.22.2-preview-win64\components\steam-link
 ```
 
-产物 `BRT-19.22.4-preview-win64.zip`（`D:\1\BRT相关`，SHA-256 `24e2ef57f834ba1247c20e6b60c06928e464ccaa4ff55a762e66c79123d6e05f`），内容与 19.22.3 同构，仅以下不同：
+产物 `BRT-19.22.4-preview-win64.zip`（`D:\1\BRT相关`，66,140,778 字节，SHA-256 `af9b5e7531962f056c26ee63fe6c458cc9211ec4e4ba5f02edfb6530f12278e3`），内容与 19.22.3 同构，仅以下不同：
 
 | 文件 | 19.22.4 |
 | --- | --- |
-| `BRT.exe` | 26,308,608 字节，`ProductVersion=19.22.4`，SHA-256 `592f1e541a19d2d83155813c50dc54dd043552f173237725c163f86d7e7adb3e` |
-| `components/gameplay/live70/Payload.dll` | 1,727,488 字节，SHA-256 `4a1fac13…`（含三项登舰修复） |
+| `BRT.exe` | 26,308,608 字节，`ProductVersion=19.22.4`，SHA-256 `1b57b95372a3b1cd96e2545c411ab259126a26cdec87f150bed990496cf9b3c0` |
+| `components/gameplay/live71a/Payload.dll` | 1,727,488 字节，SHA-256 `ffbc86f8…`（含三项登舰修复） |
 | `BRT-玩家安装指南.html` | 由新版 `docs/PLAYER_GUIDE.md` 生成，含登舰修复说明与三个关闭开关 |
 | `PARTY.md` | 版本行更新为 19.22.4，其余不变 |
 | `components/*` 离线三包、Steam Link、配装与档案组件 | 与 19.22.3 逐字节相同（`SHA256SUMS.txt` 内部一致） |
@@ -120,7 +126,7 @@ pwsh -File tools/package-preview.ps1 -OutputDirectory D:\1\BRT相关 `
 
 ## 已知限制
 
-- 三项修复尚未实机复核；死亡瞬间同归于尽导致的客户端崩溃、人机干员越界与人机移动不在本版范围。
+- 三项修复已实机复核：组件按 `live70` 名称发布后确认三项修复均成功加载并生效；更名 `live71a` 只改组件标识与构建标签，补丁集未变。
+- 死亡瞬间同归于尽导致的客户端崩溃、人机干员越界与人机移动不在本版范围。
 - 未实机确认 `naval-hud-isolate` 在存在 `community-dusty-asteroids` 时的折叠顺序；两处调用互不读写同一状态，编译期已确认无冲突。
-- 组件的 MSVC 输出不是逐字节可复现的：同一源码在不同时间构建会得到不同 SHA-256，发布以 `tools/live70.sha256` 与 `live70_install.rs` 中记录的值为准。
-- 玩家包出厂后由用户自行做实机测试；本版未运行游戏本体。
+- 组件的 MSVC 输出不是逐字节可复现的：同一源码在不同时间构建会得到不同 SHA-256，发布以 `tools/live71a.sha256` 与 `live71a_install.rs` 中记录的值为准。
