@@ -8,27 +8,33 @@ const { createInterface } = require('node:readline');
 
 // 受支持零售版 DT_GameModeDefinition 的 MapsForMatch；不能把五张图与三个难度任意组合。
 const modes = new Map([
-  ['easy',   {suffix: 'Easy',   maps: ['Warehouse', 'DataCenter']}],
-  ['normal', {suffix: 'Normal', maps: ['MiniFarm', 'CircularX', 'OSS']}],
-  ['hard',   {suffix: 'Hard',   maps: ['OSS', 'CircularX']}]
+  ['easy',   {suffix: 'Easy',   maps: ['Warehouse', 'DataCenter', 'CircularX', 'MiniFarm', 'OSS']}],
+  ['normal', {suffix: 'Normal', maps: ['MiniFarm', 'CircularX', 'OSS', 'Warehouse', 'DataCenter']}],
+  ['hard',   {suffix: 'Hard',   maps: ['OSS', 'CircularX', 'Warehouse', 'MiniFarm']}]
 ]);
 
 const pvp = {Purge:['OSS','MiniFarm','CircularX'],Rush:['OSS','MiniFarm','CircularX','Warehouse','DataCenter'],
   CapFlag:['DataCenter','RelayStation'],Conquest:['GangesRiver','Oriolus']};
-function offlineRoom(values) {
+function offlineRoom(values, multiplayer = true) {
   const [map, difficulty, rawPort, archive] = values;
   const port = Number(rawPort);
-  const versus=Object.hasOwn(pvp,difficulty), mode=versus?{maps:pvp[difficulty]}:modes.get(difficulty);
-  if (values.length !== 4 || !mode ||
+  const versus = multiplayer && Object.hasOwn(pvp,difficulty);
+  const mode = versus ? {maps:pvp[difficulty], suffix:''} : modes.get(difficulty);
+  const lab = !multiplayer && !mode && (typeof BRT_PVE_CATALOG !== 'undefined' ? BRT_PVE_CATALOG : require('../native-menu/bot-mode-catalog.json')).find(r=>r.id===difficulty);
+  if (values.length !== 4 || !(mode || lab) ||
       !Number.isInteger(port) || String(port) !== rawPort || port < 1024 || port > 65535 ||
       [6969, 8000, 9000, 9001].includes(port) || archive !== 'http://127.0.0.1:8000')
     throw Error('Invalid local room');
-  if (!mode.maps.includes(map)) throw Error('Map not supported at this difficulty');
-  const bp = versus?'PBGameMode_'+difficulty+'_BP':'BP_PBGameMode_Rush_PVE_'+mode.suffix;
+  if (!(mode || lab).maps.includes(map)) throw Error('Map not supported at this difficulty');
+  if (multiplayer && !versus && !({easy: ['Warehouse','DataCenter'], normal: ['MiniFarm','CircularX','OSS'],
+    hard: ['OSS','CircularX']})[difficulty]?.includes(map)) throw Error('Map not supported at this difficulty');
+  const bp = versus ? 'PBGameMode_'+difficulty+'_BP' : mode ? 'BP_PBGameMode_Rush_PVE_' + mode.suffix : lab.class.split('/').at(-1);
+  const cls = (mode ? '/Game/Online/GameMode/'+bp : lab.class)+'.'+bp+'_C';
   const args = ['-log', '-server', '-nullrhi', '-nosplash', '-NoWindow', '-map=' + map,
-    '-mode=/Game/Online/GameMode/' + bp + '.' + bp + '_C', '-port=' + port, '-external=' + port,
-    ...(versus?[]:['-pve']), '-LogicServerURL=' + archive, '-servername=BRT', '-serverregion=LOCAL'];
-  return {map, difficulty, port, args};
+    '-mode=' + cls, '-port=' + port, '-external=' + port,
+    ...(versus ? [] : ['-pve']), ...(!multiplayer ? ['-MULTIHOME=127.0.0.1'] : []),
+    '-LogicServerURL=' + archive, '-servername=BRT', '-serverregion=LOCAL'];
+  return {map, difficulty, port, args, experimentalClass: lab ? bp+'_C' : null};
 }
 
 // Birth.cpp 的业务回执；账号、物品自由文本和异常内容不进入房间日志。
@@ -70,12 +76,20 @@ function roomJournal(write) {
   };
 }
 
+function gameEnvironment(parent, experimentalClass) {
+  const env = {...parent};
+  for (const name of Object.keys(env)) if(name.toUpperCase()==='BRT_PVE_EXPERIMENTAL_MODE') delete env[name];
+  if(experimentalClass) env.BRT_PVE_EXPERIMENTAL_MODE=experimentalClass;
+  return env;
+}
+
 function launch(values) {
-  const {map, difficulty, port, args} = offlineRoom(values);
   const dir = fs.realpathSync.native('.');
-  if (path.basename(dir) !== `BRT-Auto-${difficulty}-${map}-${port}`) throw Error('Wrong room directory');
   const cfg = JSON.parse(fs.readFileSync(path.join(dir, 'serverconfig.json'), 'utf8'));
-  if (cfg.map !== map || cfg.difficulty !== difficulty || cfg.mode !== (Object.hasOwn(pvp,difficulty)?'pvp':'pve') || (cfg.mode==='pvp' && cfg.playlist!==difficulty) || cfg.offline !== true ||
+  const shared = typeof BRT_LOCAL_ONLY === 'undefined' || !BRT_LOCAL_ONLY;
+  const {map, difficulty, port, args, experimentalClass} = offlineRoom(values, shared);
+  if (path.basename(dir) !== `BRT-Auto-${difficulty}-${map}-${port}`) throw Error('Wrong room directory');
+  if (cfg.map !== map || cfg.difficulty !== difficulty || cfg.mode !== (shared && Object.hasOwn(pvp,difficulty)?'pvp':'pve') || (cfg.mode==='pvp' && cfg.playlist!==difficulty) || cfg.offline !== true ||
       cfg.port !== port || cfg.externalPort !== port || cfg.serverName !== 'BRT' || cfg.serverRegion !== 'LOCAL')
     throw Error('Room configuration changed');
   const game = path.join(path.dirname(dir), 'ProjectBoundarySteam-Win64-Shipping.exe');
@@ -95,7 +109,7 @@ function launch(values) {
   if (typeof id !== 'string' || !/^[a-f0-9]{8}$/.test(id)) throw Error('Invalid local server ID');
   args.push('-serverid=' + id);
   const server = spawn(game, args, {
-    cwd: dir, shell: false, windowsHide: true, detached: true, stdio: ['ignore', 'pipe', 'pipe']
+    cwd: dir, env: gameEnvironment(process.env, experimentalClass), shell: false, windowsHide: true, detached: true, stdio: ['ignore', 'pipe', 'pipe']
   });
   server.once('error', () => { write('[Launcher] Failed to launch server'); process.exitCode = 1; });
   server.once('spawn', () => write('[Launcher] Server launched. PID = ' + server.pid));

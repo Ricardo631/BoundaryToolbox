@@ -19,7 +19,7 @@ $template = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'player-guide.temp
 if (!$template.Contains('<!--GUIDE-->') -or !$body.Contains('<table>')) { throw 'Unexpected player guide markup' }
 [IO.File]::WriteAllText($guidePath, $template.Replace('<!--GUIDE-->', $body), [Text.UTF8Encoding]::new($false))
 $files = [ordered]@{'BRT.exe' = $exe.FullName; $guide = $guidePath}
-if ($version -ne '19.22.2' -or !$SteamLinkDirectory) { throw '19.22.2 requires Boundary Steam Link.' }
+if ($version -ne '19.22.3' -or !$SteamLinkDirectory) { throw '19.22.3 requires Boundary Steam Link.' }
 $pin = (Get-Content -LiteralPath (Join-Path $root 'tools/live70.sha256') -Raw).Trim()
 if (!$Live70Component -or (Get-FileHash -LiteralPath $Live70Component).Hash -ne $pin) { throw 'Invalid live70 component.' }
 $files['components/gameplay/live70/Payload.dll'] = (Resolve-Path -LiteralPath $Live70Component).Path
@@ -37,7 +37,7 @@ if ($SteamLinkDirectory) {
     foreach ($name in $SteamLinkFiles) { $files["components/steam-link/$name"] = Join-Path $SteamLinkDirectory $name }
 }
 $files['components/fixed-server/local-pve-host.cjs'] = Join-Path $root 'integrations/fixed-server/local-pve-host.cjs'
-foreach ($rel in @('profile-runtime/release-084-LICENSE.txt','profile-runtime/release-084-code.json.gz','profile-runtime/party.cjs','profile-runtime/party.proto','profile-runtime/party-runtime.cjs','profile-runtime/party-link.cjs','profile-runtime/prepare.cjs','profile-runtime/release-084.patch','profile-runtime/rest-role-key.patch','profile-runtime/career.patch','profile-runtime/career.cjs','profile-runtime/pack-release.cjs','loadout/deploy.cjs','loadout/projection.cjs','loadout/native-role-write.patch','match-ui/role-read-case.patch','native-menu/native-menu.cjs','native-menu/playlist.patch')) {
+foreach ($rel in @('profile-runtime/release-084-LICENSE.txt','profile-runtime/release-084-code.json.gz','profile-runtime/party.cjs','profile-runtime/party.proto','profile-runtime/party-runtime.cjs','profile-runtime/party-link.cjs','profile-runtime/prepare.cjs','profile-runtime/release-084.patch','profile-runtime/rest-role-key.patch','profile-runtime/career.patch','profile-runtime/career.cjs','profile-runtime/pack-release.cjs','loadout/deploy.cjs','loadout/projection.cjs','loadout/native-role-write.patch','match-ui/role-read-case.patch','native-menu/native-menu.cjs','native-menu/bot-mode-catalog.json','native-menu/playlist.patch')) {
     $files["components/$rel"] = Join-Path $root "integrations/$rel"
 }
 $files['components/loadout/native-equip-appearance.patch'] = Join-Path $root 'integrations/loadout/native-equip-appearance.patch'

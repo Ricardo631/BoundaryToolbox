@@ -29,6 +29,7 @@ const REQUIRED: &[&str] = &[
     "BoundaryMetaServer-main/index.js",
     "BoundaryMetaServer-main/game/loadoutStore.js",
     "BoundaryMetaServer-main/game/definitions/DT_WeaponDefinition.json",
+    "BoundaryMetaServer-main/game/definitions/DT_GameModeDefinition.json",
     "BoundaryMetaServer-main/node_modules/body-parser/package.json",
     "BoundaryMetaServer-main/node_modules/express/package.json",
     "BoundaryMetaServer-main/node_modules/protobufjs/package.json",
@@ -256,12 +257,22 @@ impl InstallerCore {
         );
         check(&cancel)?;
         let bundled = live70::validated_bundle(&self.runtime_dir, target)?;
+        self.install_verified_components(target, progress, cancel, &bundled)
+    }
+
+    fn install_verified_components(
+        &self,
+        target: &Path,
+        progress: ProgressReporter,
+        cancel: InstallCancelToken,
+        bundled: &Path,
+    ) -> Result<String> {
         let payload = live70::inspect(target)?;
         if present(target) {
-            let changed = live70::finish(target, &bundled, &payload)?;
+            let changed = live70::finish(target, bundled, &payload)?;
             return Ok(if changed {
                 "已更新本地人机玩法至 live70，已备份旧组件并保留玩家配装。".into()
-            } else { "已安装 live70；现有组件和玩家配装均保持不变。".into() });
+            } else { "社区环境已安装，live70 已就绪，无需修复；现有组件和玩家配装均保持不变。".into() });
         }
         let cache = self.installer_home.join("install");
         fs::create_dir_all(&cache)?;
@@ -287,24 +298,64 @@ impl InstallerCore {
             if payload.is_some() {
                 files.retain(|p| p != Path::new("Payload.dll"));
             } else {
-                fs::copy(&bundled, stage.join("Payload.dll"))?;
+                fs::copy(bundled, stage.join("Payload.dll"))?;
                 ensure!(hash(&stage.join("Payload.dll"))? == live70::SHA, "玩法组件校验失败");
             }
             let add = pending(target, &stage, &files)?;
             check(&cancel)?;
             notify(0.90, "安装社区组件", "仅补齐缺失文件，保留现有房间配置。");
             publish(&stage, target, &add, &cancel)?;
-            live70::finish(target, &bundled, &payload)?;
+            live70::finish(target, bundled, &payload)?;
             if !present(target) {
                 bail!("安装目录的文件在操作期间发生变化，请重新检查");
             }
             notify(1.0, "安装完成", "ProjectRebound V0.8.4 · BRT live70");
             Ok(format!(
-                "社区环境安装完成：已补齐 {} 个文件，live70 已就绪。现在可以进入原版大厅。",
+                "社区环境{}完成：已补齐 {} 个文件，live70 已就绪。现在可以进入原版大厅。",
+                if payload.is_some() { "修复" } else { "安装" },
                 add.len()
             ))
         })();
         let _ = fs::remove_dir_all(&stage);
         result
     }
+}
+
+#[cfg(test)]
+#[test]
+#[ignore = "requires BRT_COMPONENTS from an extracted player ZIP"]
+fn offline_install_repeat_and_repair() -> Result<()> {
+    use std::sync::Arc;
+    let components = PathBuf::from(std::env::var_os("BRT_COMPONENTS").context("BRT_COMPONENTS")?);
+    let bundle = components.join("gameplay/live70/Payload.dll");
+    ensure!(hash(&bundle)? == live70::SHA, "unexpected live70");
+    let root = std::env::temp_dir().join(Uuid::new_v4().to_string());
+    let target = root.join("Win64");
+    fs::create_dir_all(&target)?;
+    let mut core = InstallerCore::new(Arc::new(|_| {}))?;
+    core.runtime_dir = components.parent().context("package root")?.into();
+    core.installer_home = root.join("cache");
+    let install = || core.install_verified_components(
+        &target, Arc::new(|_| {}), InstallCancelToken::new(), &bundle,
+    );
+    let first = install()?;
+    println!("{first}");
+    assert!(first.contains("安装完成") && present(&target));
+    let config = target.join("ServerLauncher/serverconfig.json");
+    fs::write(&config, br#"{"marker":"keep"}"#)?;
+    let repeat = install()?;
+    println!("{repeat}");
+    assert!(repeat.contains("无需修复"));
+    let table = target.join("BoundaryMetaServer-main/game/definitions/DT_GameModeDefinition.json");
+    let digest = hash(&table)?;
+    fs::remove_file(&table)?;
+    assert!(!present(&target));
+    let repair = install()?;
+    println!("{repair}");
+    assert!(repair.contains("修复完成"));
+    assert_eq!(hash(&table)?, digest);
+    assert_eq!(hash(&target.join("Payload.dll"))?, live70::SHA);
+    assert_eq!(fs::read(&config)?, br#"{"marker":"keep"}"#);
+    fs::remove_dir_all(root)?;
+    Ok(())
 }

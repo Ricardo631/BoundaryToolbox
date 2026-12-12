@@ -55,6 +55,7 @@ const KIT: &[(&str, &[u8])] = &[
         "playlist.patch",
         include_bytes!("../../integrations/native-menu/playlist.patch"),
     ),
+    ("bot-mode-catalog.json", include_bytes!("../../integrations/native-menu/bot-mode-catalog.json")),
     (
         "native-menu.cjs",
         include_bytes!("../../integrations/native-menu/native-menu.cjs"),
@@ -373,6 +374,7 @@ fn menu_sha(app: &Path) -> Result<String> {
         "game/proto/Response/eventtracking.proto",
         "game/proto/Response/GetDataStatisticsInfoResponse.proto",
         "native-menu.cjs",
+        "bot-mode-catalog.json",
         "legacy-client.cjs",
         "session-progress.cjs",
         "ready-room.cjs",

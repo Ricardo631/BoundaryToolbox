@@ -302,7 +302,7 @@ function prepare(sourcePath, homePath, kit) {
       'const DATA_DIR = path.join(__dirname, "..", "data", "loadouts");',
       'const DATA_DIR = require("../profile-location.json").loadoutDir;')));
     files.set('profile-location.json', Buffer.from(JSON.stringify({ source, sourceKind, loadoutDir, careerDir })));
-    for (const name of ['party.cjs','party.proto','party-runtime.cjs','party-link.cjs','career.cjs', 'native-menu.cjs', 'session-progress.cjs', 'ready-room.cjs', 'room-spawn.cjs', 'spawn-parts.cjs', 'receiver-main.json', 'role-paint-scope.cjs', 'role-paint-scopes.json', 'legacy-client.cjs']) {
+    for (const name of ['party.cjs','party.proto','party-runtime.cjs','party-link.cjs','career.cjs', 'native-menu.cjs', 'bot-mode-catalog.json', 'session-progress.cjs', 'ready-room.cjs', 'room-spawn.cjs', 'spawn-parts.cjs', 'receiver-main.json', 'role-paint-scope.cjs', 'role-paint-scopes.json', 'legacy-client.cjs']) {
       files.set(name, readFile(kit, name));
     }
     files.set('LICENSE.txt', readFile(kit, 'release-084-LICENSE.txt'));

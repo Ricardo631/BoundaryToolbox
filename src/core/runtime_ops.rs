@@ -8,7 +8,7 @@ use std::sync::Mutex;
 use std::thread;
 use std::time::{Duration, Instant};
 
-use anyhow::{Context, Result, bail};
+use anyhow::{Context, Result, bail, ensure};
 use encoding_rs::GBK;
 use sysinfo::System;
 
@@ -522,17 +522,43 @@ impl InstallerCore {
     }
 }
 
+fn steam_game_idle(app: u32, game_running: bool) -> Result<()> {
+    ensure!(!game_running, "《边境》游戏进程仍在运行，请先退出游戏后再启动本机人机");
+    ensure!(app == 0 || app == 1364020,
+        "Steam 正在运行其他应用 {app}，请先退出该应用后再启动本机人机");
+    Ok(())
+}
+
 fn ensure_steam_game_idle() -> Result<()> {
     use std::io::ErrorKind;
     use winreg::{RegKey, enums::HKEY_CURRENT_USER};
+    let game_running = !runtime_image_pids(&[GAME_EXE]).is_empty();
     let app = RegKey::predef(HKEY_CURRENT_USER)
         .open_subkey(r"Software\Valve\Steam")
         .and_then(|key| key.get_value::<u32, _>("RunningAppID"));
-    match app {
-        Ok(0) => Ok(()),
-        Ok(id) => bail!("Steam 正在运行应用 {id}，请先退出后再启动本机人机"),
-        Err(e) if e.kind() == ErrorKind::NotFound => Ok(()),
-        Err(e) => Err(e).context("无法核对 Steam 当前游戏"),
+    let id = match app {
+        Ok(id) => id,
+        Err(e) if e.kind() == ErrorKind::NotFound => 0,
+        Err(e) => return Err(e).context("无法核对 Steam 当前游戏"),
+    };
+    steam_game_idle(id, game_running)
+}
+
+#[cfg(test)]
+mod steam_idle_tests {
+    use super::*;
+    #[test]
+    fn stale_boundary_app_does_not_block_local_pve() {
+        assert!(steam_game_idle(1364020, false).is_ok());
+        assert!(steam_game_idle(0, false).is_ok());
+        assert!(steam_game_idle(1364020, true).is_err());
+        assert!(steam_game_idle(0, true).is_err());
+        assert!(steam_game_idle(4150720, false).is_err());
+    }
+    #[test]
+    fn startup_and_session_exit_do_not_start_listener() {
+        assert!(!include_str!("../app/mod.rs").contains(".start_steam_listener()"));
+        assert!(!include_str!("../app/messages.rs").contains(".start_steam_listener()"));
     }
 }
 

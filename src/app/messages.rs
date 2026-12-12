@@ -258,7 +258,6 @@ impl AppController {
                     self.ui.set_steam_friends(ModelRc::default());
                     self.append_log(&status);
                     self.ui.set_steam_status(status.into());
-                    self.start_steam_listener();
                 }
                 AppMessage::ActionFinished {
                     title,

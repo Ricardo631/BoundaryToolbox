@@ -46,6 +46,7 @@ pub(super) struct Plan {
     dir: PathBuf,
     _config: File,
     managed_host: Option<File>,
+    local_only: bool,
     endpoint: SocketAddrV4,
     map: String,
     mode_id: String,
@@ -78,7 +79,7 @@ impl Plan {
         Self::read_mode_dir(dir, None)
     }
 
-    pub(super) fn read_mode_dir(dir: &Path, pvp: Option<&str>) -> Result<Self> {
+    pub(super) fn read_mode_dir(dir: &Path, selected: Option<&str>) -> Result<Self> {
         let path = dir.join("serverconfig.json");
         // 启动器在文件无效时会自行创建默认配置。在它读完前禁止替换或改写本文件。
         let mut file = OpenOptions::new()
@@ -97,7 +98,7 @@ impl Plan {
                     )
                 })?;
         ensure!(
-            config.mode == if pvp.is_some() { "pvp" } else { "pve" },
+            (config.mode == "pvp" && selected.is_some()) || config.mode == "pve",
             "所选配置 mode 不是小写 pve，原房间配置未更改：{}",
             path.display()
         );
@@ -111,24 +112,32 @@ impl Plan {
             !map.is_empty() && !map.chars().any(char::is_whitespace),
             "PvE 地图配置无效"
         );
-        let difficulty = if pvp.is_some() {"normal"} else {config.difficulty.as_deref().unwrap_or("normal")};
+        let difficulty = if selected.is_some() {"normal"} else {config.difficulty.as_deref().unwrap_or("normal")};
         let difficulty_index = DIFFICULTIES.iter().position(|(key, _)| *key == difficulty)
             .with_context(|| format!("无法核对 PvE 难度：{difficulty}"))?;
-        let mode_id = pvp.unwrap_or(DIFFICULTIES[difficulty_index].1).to_owned();
-        let class = match pvp {
-            Some("Purge" | "Rush" | "CapFlag" | "Conquest") => format!("PBGameMode_{mode_id}_BP"),
-            Some(_) => bail!("未核实的 PvP 模式"),
-            None => format!("BP_PBGameMode_{mode_id}"),
+        let mode_id = selected.unwrap_or(DIFFICULTIES[difficulty_index].1).to_owned();
+        let mode_class = match selected {
+            Some(id) if config.mode == "pvp" => {
+                ensure!(matches!(id, "Purge" | "Rush" | "CapFlag" | "Conquest"), "未核实的 PvP 模式");
+                let bp = format!("PBGameMode_{id}_BP");
+                format!("/Game/Online/GameMode/{bp}.{bp}_C")
+            }
+            Some(id) => bot_class(id, &map)?,
+            None => {
+                let bp = format!("BP_PBGameMode_{mode_id}");
+                format!("/Game/Online/GameMode/{bp}.{bp}_C")
+            }
         };
         Ok(Self {
             dir: dir.to_owned(),
             _config: file,
             managed_host: None,
+            local_only: false,
             map,
             mode_id,
             difficulty_index,
             endpoint: SocketAddrV4::new(Ipv4Addr::LOCALHOST, config.port),
-            mode_class: format!("/Game/Online/GameMode/{class}.{class}_C"),
+            mode_class,
         })
     }
 
@@ -220,7 +229,7 @@ impl Plan {
         configure(&mut command);
         if self.managed_host.is_some() {
             command.env_remove("NODE_PATH").env_remove("NODE_OPTIONS")
-                .args(["--no-global-search-paths", "-e", include_str!("../../../integrations/fixed-server/local-pve-host.cjs"), "--"])
+                .args(["--no-global-search-paths", "-e", &format!("const BRT_LOCAL_ONLY = {}; const BRT_PVE_CATALOG = {};\n{}", self.local_only, include_str!("../../../integrations/native-menu/bot-mode-catalog.json"), include_str!("../../../integrations/fixed-server/local-pve-host.cjs")), "--"])
                 .arg(&self.map).arg(self.launch_key())
                 .arg(self.port().to_string()).arg(crate::core::LOCAL_LOGIC_SERVER_URL)
                 .stdin(Stdio::piped());
@@ -287,6 +296,16 @@ fn read_map_table(files: &LaunchFiles) -> Result<Vec<u8>> {
         .server_dir
         .join("game/definitions/DT_GameModeDefinition.json");
     fs::read(&table).with_context(|| format!("无法读取本机人机模式表：{}", table.display()))
+}
+
+pub(super) fn bot_class(mode: &str, map: &str) -> Result<String> {
+    let catalog: Vec<serde_json::Value> = serde_json::from_str(include_str!("../../../integrations/native-menu/bot-mode-catalog.json"))?;
+    let rule = catalog.iter().find(|r| r["id"] == mode &&
+        r["maps"].as_array().is_some_and(|maps| maps.iter().any(|m| m == map)))
+        .context("未核实的本机实验模式或地图")?;
+    let class = rule["class"].as_str().context("模式类缺失")?;
+    let bp = class.rsplit('/').next().context("模式类无效")?;
+    Ok(format!("{class}.{bp}_C"))
 }
 
 fn menu_maps(data: &[u8], mode: &str) -> Result<Vec<String>> {

@@ -73,15 +73,29 @@ pub(in crate::core::runtime_ops) fn stage_options(
 ) -> Result<(LaunchFiles, Plan)> {
     let table = read_map_table(files)?;
     let pvp = shared && matches!(mode, "Purge" | "Rush" | "CapFlag" | "Conquest");
-    let (difficulty, mut map, slot) = if pvp {
+    let catalog: Vec<serde_json::Value> = serde_json::from_str(include_str!("../../../../integrations/native-menu/bot-mode-catalog.json"))?;
+    let lab = (!shared).then(|| catalog.iter().find(|r| r["id"] == mode)).flatten();
+    let (difficulty, mut map, slot) = if let Some(rule) = lab {
+        let maps = rule["maps"].as_array().context("模式地图缺失")?;
+        ensure!(!maps.is_empty() && requested_map.is_some(), "实验模式需要指定地图");
+        (mode, String::new(), 688)
+    } else if pvp {
         let maps = menu_maps(&table, mode)?;
         (mode, maps[(turn % maps.len() as u64) as usize].clone(), 50)
     } else { rotation(&table, mode, turn)? };
     if let Some(selected) = requested_map {
-        ensure!(menu_maps(&table, mode)?.iter().any(|m| m == selected), "所选模式不支持指定地图");
+        let supported = if let Some(rule) = lab {
+            menu_maps(&table, rule["source"].as_str().context("模式来源缺失")?)?.iter().any(|m| m == selected)
+                && rule["maps"].as_array().is_some_and(|maps| maps.iter().any(|m| m == selected))
+        } else {
+            menu_maps(&table, mode)?.iter().any(|m| m == selected) || (!shared &&
+                matches!(selected, "Warehouse"|"OSS"|"MiniFarm"|"CircularX"|"DataCenter") &&
+                (mode != "Rush_PVE_Hard" || selected != "DataCenter"))
+        };
+        ensure!(supported, "所选模式不支持指定地图");
         map = selected.to_owned();
     }
-    ensure!(matches!(map.as_str(), "Warehouse"|"OSS"|"MiniFarm"|"CircularX"|"DataCenter"|"RelayStation"|"Oriolus"|"GangesRiver"), "未知地图");
+    ensure!(matches!(map.as_str(), "Warehouse"|"OSS"|"MiniFarm"|"CircularX"|"DataCenter"|"RelayStation"|"Oriolus"|"GangesRiver"|"Museum"|"Dusty"), "未知地图");
     ensure!(game_port.is_none_or(|p| p >= 1024 && ![6969,8000,9000,9001].contains(&p)), "不可用的游戏端口");
     let target = files.game_exe.parent().context("缺少游戏目录")?;
     for offset in 0..if game_port.is_some() {1} else {8} {
@@ -112,8 +126,9 @@ pub(in crate::core::runtime_ops) fn stage_options(
             }
             Err(e) => return Err(e.into()),
         }
-        let mut plan = Plan::read_mode_dir(&dir, pvp.then_some(mode))?;
-        if shared { plan.use_local_archive_host(files)?; }
+        let mut plan = Plan::read_mode_dir(&dir, (pvp || lab.is_some()).then_some(mode))?;
+        plan.local_only = !shared;
+        if shared || lab.is_some() || requested_map.is_some() { plan.use_local_archive_host(files)?; }
         return Ok((files.clone(), plan));
     }
     anyhow::bail!("本机自动人机的游戏端口均被占用")
@@ -123,6 +138,39 @@ pub(in crate::core::runtime_ops) fn stage_managed(files: &LaunchFiles, mode: &st
     let (files, mut plan) = stage(files, mode, turn)?;
     plan.use_local_archive_host(&files)?;
     Ok((files, plan))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn museum_stages_only_for_local_naval_boarding() -> Result<()> {
+        let root = std::env::temp_dir().join(uuid::Uuid::new_v4().to_string());
+        let files = crate::core::process::launch_files(&root);
+        let definitions = files.server_dir.join("game/definitions");
+        fs::create_dir_all(&definitions)?;
+        fs::write(definitions.join("DT_GameModeDefinition.json"),
+            br#"[{"Name":"DT_GameModeDefinition","Rows":{"NavalBoarding":{"MapsForMatch":[{"RowName":"Museum"}]}}}]"#)?;
+        let stage = |map, shared| stage_options(&files, "NavalBoarding", 0, None, Some(map), shared);
+        let (_, plan) = stage("Museum", false)?;
+        assert_eq!(plan.map, "Museum");
+        assert_eq!(plan.launch_key(), "NavalBoarding");
+        assert_eq!(plan.mode_class, "/Game/Online/GameMode/PBGameMode_NavalBoardingRush_BP.PBGameMode_NavalBoardingRush_BP_C");
+        assert!(plan.managed_host.is_some() && plan.local_only);
+        drop(plan);
+        assert!(stage("Dusty", false).is_err());
+        assert!(stage("Museum", true).is_err());
+        fs::write(definitions.join("DT_GameModeDefinition.json"),
+            br#"[{"Name":"DT_GameModeDefinition","Rows":{"Rush_PVE_Easy":{"MapsForMatch":[{"RowName":"warehouse"}]}}}]"#)?;
+        for shared in [true, false] {
+            let (_, plan) = stage_options(&files, "Rush_PVE_Easy", 0, None, Some("Warehouse"), shared)?;
+            assert!(plan.managed_host.is_some());
+            assert_eq!(plan.local_only, !shared);
+        }
+        fs::remove_dir_all(root)?;
+        Ok(())
+    }
 }
 
 

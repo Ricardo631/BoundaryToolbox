@@ -547,6 +547,10 @@ impl AppController {
     /// 执行启动前校验，并在需要本地登录服务器时请求确认端口冲突处理。
     pub(super) fn start_launch(&mut self, mode: LaunchMode) {
         if self.ui.get_busy() { return; }
+        if mode == LaunchMode::Pve {
+            if let Some(worker) = self.listener.take() { worker.stop_and_join(); }
+            if let Some(worker) = self.steam.take() { worker.stop_and_join(); }
+        }
         let title = format!("启动 {}", mode.display_name());
         let display_title = self.localize_action_title(&title);
         let target = match self.require_target() {

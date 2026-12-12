@@ -33,6 +33,9 @@ impl Prepare {
     fn shared(&self) -> bool {self.op=="shared-prepare"}
     fn difficulty(&self) -> Result<usize> {
         if self.shared() && matches!(self.mode.as_str(),"Purge"|"Rush"|"CapFlag"|"Conquest") {return Ok(0);}
+        if !self.shared() && let Some(map) = &self.map {
+            if local_pve::bot_class(&self.mode, map).is_ok() { return Ok(0); }
+        }
         ["Rush_PVE_Easy", "Rush_PVE_Normal", "Rush_PVE_Hard"]
             .iter()
             .position(|&m| m == self.mode)
@@ -243,7 +246,7 @@ impl Pool {
     }
 
     fn publish(&mut self, choice: Option<&Choice>) -> Result<()> {
-        let mut value = json!({"v":1,"autoPool":true,"mode":"pve","offline":true,"runId":self.slot.run,
+        let mut value = json!({"v":1,"autoPool":true,"nextMatch":1,"mode":"pve","offline":true,"runId":self.slot.run,
             "expiresAt":now_ms()?+TTL_MS,"controlIpc":self.adv});
         let owner = (self.spawn_owner)();
         let eligible = |room: &Active| owner.is_some() && room.spawn_proof.as_ref()
@@ -286,7 +289,7 @@ impl Pool {
         let idx = request.difficulty()?;
         ensure!(
             request.v == 1
-                && (request.shared() && request.members.is_some() || request.op == "prepare" && request.members.is_none() && request.game_port.is_none() && request.map.is_none())
+                && (request.shared() && request.members.is_some() || request.op == "prepare" && request.members.is_none() && request.game_port.is_none())
                 && request.run_id == self.slot.run
                 && request.nonce == self.adv["nonce"]
                 && id.get_version_num() == 4
@@ -325,6 +328,8 @@ impl Pool {
             .spawn(move || {
                 let (files, plan) = if shared {
                     local_pve::auto_room::stage_options(&files, &mode, turn, game_port, map.as_deref(), true)?
+                } else if map.is_some() {
+                    local_pve::auto_room::stage_options(&files, &mode, turn, None, map.as_deref(), false)?
                 } else { stage(&files, &mode, turn)? };
                 start_room(&files, plan, &guard, grant)
             })?;

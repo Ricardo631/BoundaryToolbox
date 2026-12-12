@@ -612,6 +612,11 @@ impl AppController {
             return;
         }
 
+        if page == 3 {
+            self.start_steam_listener();
+        } else if let Some(worker) = self.listener.take() {
+            worker.stop_and_join();
+        }
         self.ui.set_feedback_copied(false);
         self.active_page.store(page, Ordering::Relaxed);
         self.advance_tutorial_for_page(page);

@@ -1,0 +1,13 @@
+[
+  {"id":"DMTN","title":"据点争夺","source":"DMTN","class":"/Game/Online/GameMode/PBGameMode_Capture_BP","layer":"DMTN","maps":["CircularX","Oriolus","GangesRiver"]},
+  {"id":"Rush","title":"团队死斗","source":"Rush","class":"/Game/Online/GameMode/PBGameMode_Rush_BP","layer":"Rush","maps":["OSS","MiniFarm","CircularX","Warehouse","DataCenter"]},
+  {"id":"Purge","title":"清除","source":"Purge","class":"/Game/Online/GameMode/PBGameMode_Purge_BP","layer":"Purge","maps":["OSS","MiniFarm","CircularX"]},
+  {"id":"CapFlag","title":"破坏行动","source":"CapFlag","class":"/Game/Online/GameMode/PBGameMode_CapFlag_BP","layer":"CapFlag","maps":["DataCenter","RelayStation"]},
+  {"id":"Conquest","title":"入侵","source":"Conquest","class":"/Game/Online/GameMode/PBGameMode_Conquest_BP","layer":"Conquest","maps":["GangesRiver","Oriolus"]},
+  {"id":"WarehouseRush","title":"仓库团队死斗","source":"WarehouseRush","class":"/Game/Online/GameMode/PBGameMode_Rush_BP","layer":"Rush","maps":["Warehouse"]},
+  {"id":"NavalBoarding","title":"登舰作战","source":"NavalBoarding","class":"/Game/Online/GameMode/PBGameMode_NavalBoardingRush_BP","layer":"NavalBoarding","maps":["Museum"]},
+  {"id":"GoldenGun","title":"金枪","source":"GoldenGun","class":"/Game/Online/GameMode/BP_PBGameMode_GoldenGunRush","layer":"GoldenGun","maps":["MiniFarm"]},
+  {"id":"Hardcore","title":"舱外活动","source":"Hardcore","class":"/Game/Online/GameMode/BP_PBGameMode_Hardcore","layer":"Hardcore","maps":["Oriolus","GangesRiver","DataCenter"]},
+  {"id":"Dusty","title":"尘埃","source":"Dusty","class":"/Game/Online/GameMode/PBGameMode_Capture_BP","layer":"DMTN","maps":["Dusty"]},
+  {"id":"CapturePvE","title":"原生人机占点","source":"DMTN","class":"/Game/AI/GameMode/PBGameMode_Capture_PVE_BP","layer":"DMTN_PVE","maps":["CircularX"]}
+]

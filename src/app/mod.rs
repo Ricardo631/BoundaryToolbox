@@ -95,7 +95,6 @@ pub(crate) fn run() -> Result<()> {
     let stop_background = controller.borrow().stop_background.clone();
     let ipc = instance.serve(controller.borrow().tx.clone(),stop_background.clone());
     if let Some(id)=invite {controller.borrow_mut().steam_join_requested(id,"Steam 启动参数");}
-    controller.borrow_mut().start_steam_listener();
     let run_result=ui.run();
     stop_background.store(true, Ordering::Relaxed);
     controller.borrow_mut().shutdown();

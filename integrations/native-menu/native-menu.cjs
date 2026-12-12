@@ -91,9 +91,71 @@ function roomReader(app) {
   };
 }
 
+// 每张卡只代表本次点击。候选项来自原表，并须能生成实际的本机开房参数。
+const nextPrefix = 'BRT_NEXT_';
+const botCatalog = require('./bot-mode-catalog.json');
+function labPlan(table, rule, map) {
+  const rows = table.find(e => e.Name === 'DT_GameModeDefinition')?.Rows;
+  if (!rule?.maps.includes(map) || !rows?.[rule.source]?.MapsForMatch?.some(r => r.RowName.toLowerCase() === map.toLowerCase())) return null;
+  const cls = rule.class.split('/').at(-1);
+  return {mode:rule.id, map, gameClass:rule.class+'.'+cls+'_C'};
+}
+// Build 14530908 主世界实际引用的额外人机层。
+const extraLayers = { Easy:['CircularX','MiniFarm','OSS'], Normal:['warehouse','DataCenter'], Hard:['warehouse','MiniFarm'] };
+function nextCards(table) {
+  const names = { Easy: '简单', Normal: '普通', Hard: '困难' };
+  const pairs = modesFrom(table).flatMap(mode => [...new Set(mode.maps)].map(row => {
+    const plan = pvePlan(table, mode.id, row);
+    return { mode: mode.id, map: plan.map };
+  }));
+  const cards = [];
+  for (const map of new Set(pairs.map(p => p.map))) {
+    const eligible = pairs.filter(p => p.map === map);
+    for (const p of eligible) {
+      const difficulty = p.mode.slice('Rush_PVE_'.length);
+      cards.push({ id: nextPrefix + difficulty + '_' + map, title: map + ' · ' + names[difficulty] + '人机', pairs: [p] });
+    }
+  }
+  for (const difficulty of difficulties) {
+    const mode = 'Rush_PVE_' + difficulty;
+    for (const row of extraLayers[difficulty]) {
+      const plan = pvePlan(table, mode, row, true);
+      if (!pairs.some(p => p.mode === mode && p.map === plan.map))
+        cards.push({ id:nextPrefix+difficulty+'_'+plan.map, title:plan.map+' · '+names[difficulty]+'人机（实验）',
+          pairs:[{mode,map:plan.map}], experimental:true });
+    }
+  }
+  for (const rule of botCatalog) for (const map of rule.maps) {
+    if (labPlan(table, rule, map)) cards.push({id:nextPrefix+'Lab_'+rule.id+'_'+map,
+      title:rule.title+' · '+map+'（人机实验）', pairs:[{mode:rule.id,map}], experimental:true, laboratory:true});
+  }
+  const allPairs = cards.flatMap(card => card.pairs);
+  const random = [{ id: nextPrefix + 'Any', title: '随机地图 · 随机模式', pairs: allPairs }];
+  for (const map of new Set(allPairs.map(pair => pair.map))) {
+    const eligible = allPairs.filter(pair => pair.map === map);
+    if (eligible.length > 1)
+      random.push({ id: nextPrefix + 'Any_' + map, title: map + ' · 随机模式', pairs: eligible });
+  }
+  return [...random, ...cards];
+}
+
 function freshRoom(receipt, time) {
   return receipt?.v === 1 && runOK(receipt.runId) && Number.isSafeInteger(receipt.expiresAt) &&
     receipt.expiresAt > time && receipt.expiresAt - time <= leaseMs;
+}
+
+const ephemeralPort = port => Number.isInteger(port) && port >= 1024 && port <= 65535;
+
+function advertisement(receipt, field) {
+  const ipc = receipt?.[field];
+  if (!ipc || Object.keys(ipc).length !== 3 || ipc.v !== 1 || !ephemeralPort(ipc.port) ||
+      ipc.port === receipt.port || typeof ipc.nonce !== 'string' || !/^[0-9a-f]{64}$/.test(ipc.nonce)) return null;
+  return ipc;
+}
+
+function selectablePool(receipt, time) {
+  return freshRoom(receipt, time) && receipt.autoPool === true && receipt.nextMatch === 1 &&
+    receipt.mode === 'pve' && receipt.offline === true && !!advertisement(receipt, 'controlIpc');
 }
 
 function inspectRoom(receipt, readTable, time, selection) {
@@ -102,16 +164,39 @@ function inspectRoom(receipt, readTable, time, selection) {
   if (selection && receipt.runId !== selection.runId) return { reason: 'different-run' };
   if (receipt.mode !== 'pve' || receipt.offline !== true) return { reason: 'not-local-pve' };
   if (!portOK(receipt.port)) return { reason: 'port' };
+  if (selection?.map && selection.map !== receipt.map) return { reason: 'mode-map' };
+  const custom = typeof selection?.input === 'string' && selection.input.startsWith(nextPrefix);
+  const chosenPair = mode => {
+    if (receipt.autoPool !== true || !custom || selection.mode !== mode) return false;
+    try {
+      const card = nextCards(readTable()).find(card => card.id === selection.input);
+      return card?.pairs.some(pair => pair.mode === mode && pair.map === receipt.map) === true;
+    } catch { return false; }
+  };
+  const rule = botCatalog.find(r => r.id === receipt.difficulty);
+  if (rule) {
+    if (!chosenPair(rule.id)) return {reason:'mode-map'};
+    const plan = labPlan(readTable(), rule, receipt.map);
+    return !plan ? {reason:'mode-map'} : receipt.gameClass !== plan.gameClass ? {reason:'mode-class'} : {plan};
+  }
   const difficulty = difficulties.find(name => name.toLowerCase() === receipt.difficulty);
   const mode = 'Rush_PVE_' + difficulty;
   if (!difficulty || (selection && selection.mode !== mode)) return { reason: 'difficulty' };
   let plan;
-  try { plan = pvePlan(readTable(), mode, receipt.map); } catch { return { reason: 'mode-map' }; }
+  if (custom && !chosenPair(mode)) return {reason:'mode-map'};
+  const allowExtra = receipt.autoPool === true && (custom || !!selection?.map);
+  try { plan = pvePlan(readTable(), mode, receipt.map, allowExtra); } catch { return { reason: 'mode-map' }; }
   if (receipt.gameClass !== plan.gameClass) return { reason: 'mode-class' };
   return { plan };
 }
 
 const readPlaylistRoom = roomReader(__dirname);
+
+// 原版按语言取 DT_GameModePlotImageConfig 的行名；随机难度没有专属难度图。
+function pveArtwork(mode = 'PVEBG') {
+  const localized = key => [{ zh: key }, { en: key }];
+  return { PlotImage: localized(mode), LargePlotImage: localized('PVEBG') };
+}
 
 function withPvePlaylists(base, table, readRoom = readPlaylistRoom) {
   const existing = base.PVE ?? [];
@@ -134,7 +219,7 @@ function withPvePlaylists(base, table, readRoom = readPlaylistRoom) {
       BigTitle: [{ zh: chineseTitles[index] }, { en: mode.title }],
       Description: [{ zh: '消灭所有敌人。' }, { en: mode.description }],
       BigDescription: [{ zh: '消灭所有敌人。' }, { en: mode.description }],
-      SecondaryDescription: [], PlotImage: [], LargePlotImage: [],
+      SecondaryDescription: [], ...pveArtwork(mode.id),
       GameModeList: [mode.id], bHasFilter: false, bIsLive: true,
       Priority: difficulties.length - index,
       StartTime: 0, StopTime: 0,
@@ -144,13 +229,31 @@ function withPvePlaylists(base, table, readRoom = readPlaylistRoom) {
     // 准备大厅可按名称选行，旧焦点失效时也可退回首行。
     return { ...base, PVE: [native || additions[0], ...existing.filter(item => !isNative(item))] };
   }
+  if (selectablePool(receipt, Date.now())) {
+    const cards = nextCards(table).map(({id,title,pairs,experimental,laboratory}, i) => {
+      const labels = [{zh: title}, {en: id.slice(nextPrefix.length).replaceAll('_', ' / ')+(experimental?' (experimental)':'')}];
+      return { Name:id, Title:labels, BigTitle:labels, Description:labels, BigDescription:labels,
+        SecondaryDescription:[], ...pveArtwork(!laboratory && pairs.length === 1 ? pairs[0].mode : undefined),
+        GameModeList:[id], bHasFilter:false,
+        bIsLive:true, Priority:-100+i, StartTime:0, StopTime:0 };
+    });
+    const reserved = new Set(cards.map(card => card.Name));
+    const preserved = existing.filter(item => {
+      if (!reserved.has(item?.Name)) return true;
+      if (item.GameModeList?.length !== 1 || item.GameModeList[0] !== item.Name)
+        throw new Error('Playlist name collision: ' + item.Name);
+      return false;
+    });
+    return {...base, PVE:[...cards, ...preserved, ...additions]};
+  }
   return additions.length ? { ...base, PVE: [...existing, ...additions] } : base;
 }
 
-function pvePlan(table, modeName, mapName) {
+function pvePlan(table, modeName, mapName, allowExtra = false) {
   const mode = modesFrom(table).find(entry => entry.id === modeName || entry.matchName === modeName);
   if (!mode) throw new Error('Unknown PvE mode: ' + modeName);
-  const mapRow = mode.maps.find(name => name.toLowerCase() === String(mapName).toLowerCase());
+  const rows = allowExtra ? [...mode.maps, ...extraLayers[mode.id.slice('Rush_PVE_'.length)]] : mode.maps;
+  const mapRow = rows.find(name => name.toLowerCase() === String(mapName).toLowerCase());
   if (!mapRow) throw new Error('Map outside ' + mode.id + ': ' + mapName);
   if (!Object.hasOwn(mapPackages, mapRow)) throw new Error('World path required for map: ' + mapRow);
   const world = mapPackages[mapRow];
@@ -187,7 +290,7 @@ function resolveTutorial(key, exports, worlds) {
   return { key, defaultCollapsed, status: 'mapped-world', world: match[1], argv: [match[1]] };
 }
 
-module.exports = { modesFrom, withPvePlaylists, pvePlan, resolveTutorial, tutorialWorld, packageNames, tutorialKeys,
+module.exports = { selectablePool, advertisement, ephemeralPort, modesFrom, withPvePlaylists, pvePlan, nextCards, nextPrefix, resolveTutorial, tutorialWorld, packageNames, tutorialKeys,
   managedRegionCatalog, regionReplySummary, roomReader, roomFileFor, leaseMs, runOK, freshRoom, inspectRoom };
 
 if (require.main === module) {

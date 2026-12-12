@@ -1,10 +1,10 @@
 # BRT 玩家指南
 
-**Windows x64 · BRT 19.22.2 · live70。** 此包适用于 Steam《边境》Build 14530908，包含本地人机的玩法修复。无需下载私密仓库或手动复制 DLL。
+**Windows x64 · BRT 19.22.3 · live70。** 此包适用于 Steam《边境》Build 14530908，包含本地人机的玩法修复。无需下载私密仓库或手动复制 DLL。
 
 **固定好友房配装**：请先关闭旧房间和旧版档案服务，再从新版开房。房主自动读取个人配装；房客需按包内 PARTY.md 完成私有配对并保持 Party TCP 可达，只有 Steam 邀请或游戏地址不能传输档案。未实测零售双机出生效果。
 
-本次 Steam 联机使用《边境》的 AppID `1364020`，双方须拥有游戏并使用新版 BRT。先打开 BRT 再接受好友邀请；如果只启动了原版游戏，请打开 BRT，让房主重发邀请或粘贴 Lobby ID。双机零售验收尚未完成，房客生涯不会回写。
+打开 BRT 首页不会启动 Steam 邀请监听。接收好友邀请前，请先进入「联机 → Steam」并停留在该页。此时使用《边境》的 AppID `1364020`，双方须拥有游戏并使用新版 BRT。也可粘贴 Lobby ID 加入。双机零售验收尚未完成，房客生涯不会回写。
 
 Steam Link now uses Boundary AppID 1364020 and requires a genuine Boundary license on the signed-in Steam account. Players using the old AppID 480 cannot see or join the new lobbies. All players must update together. Two-account Steam invites and end-to-end P2P gameplay have not been tested.
 
@@ -32,7 +32,7 @@ Steam Link now uses Boundary AppID 1364020 and requires a genuine Boundary licen
 2. 在游戏里进「人机对战」，选简单、普通或困难。第一次提示选择地区时，选「东亚（香港）」并确认。
 3. 点一次匹配，保持工具箱开着。首次开房需要等待地图加载。进入地图、角色出生后即可开始。
 
-同一难度再次开局会轮到下一张地图。简单包含 Warehouse、DataCenter，普通包含 MiniFarm、CircularX、OSS，困难包含 OSS、CircularX。
+本机大厅可按难度、指定地图与模式或随机组合开局。标有「实验」的选项包括登舰作战（Museum）等，机器人表现可能与原生难度不同。请先退出真实运行中的游戏或其他 Steam 应用；残留的《边境》AppID 不需要手动清理。
 
 首页显示本次房间的准备和接票进度。交接后，专服报告比赛开始时会显示「本场房间已开赛」，玩家回到大厅时会更新为「已返回大厅」。角色出生情况以游戏画面为准。
 

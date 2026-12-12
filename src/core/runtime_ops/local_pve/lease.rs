@@ -162,7 +162,7 @@ impl Selection {
             "easy" => "Easy",
             "normal" => "Normal",
             "hard" => "Hard",
-            _ => bail!("不支持的本机 PvE 难度"),
+            id => return local_pve::bot_class(id, self.map()),
         };
         let bp = format!("BP_PBGameMode_Rush_PVE_{diff}");
         Ok(format!("/Game/Online/GameMode/{bp}.{bp}_C"))
