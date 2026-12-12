@@ -1,0 +1,21 @@
+diff --git a/ProjectReboundMainDLL/Hooking/ServerLogicHooks.cpp b/ProjectReboundMainDLL/Hooking/ServerLogicHooks.cpp
+index 5d3e9c2..2ab519b 100644
+--- a/ProjectReboundMainDLL/Hooking/ServerLogicHooks.cpp
++++ b/ProjectReboundMainDLL/Hooking/ServerLogicHooks.cpp
+@@ -19,6 +19,7 @@
+ #include "../Server/RoundManager.h"
+ #include "../Server/PlayerNaming.h"
+ #include "../Server/PvECamera.h"
++#include "../BrtInventory/NavalRoundBalance.hpp"
+ 
+ #include <Windows.h>
+ 
+@@ -218,6 +219,8 @@ void TickFlushHook(UNetDriver *NetDriver, float DeltaTime)
+             brt::player_dash::Server(NetDriver);
+             brt::capture::Server(World, NetDriver);
+             brt::bot_shoulder::Tick(World);
++            if (World->AuthorityGameMode && World->AuthorityGameMode->IsA(APBGameMode::StaticClass()))
++                brt::naval_round_balance::Tick(static_cast<APBGameMode*>(World->AuthorityGameMode), World);
+         }
+     }
+ 

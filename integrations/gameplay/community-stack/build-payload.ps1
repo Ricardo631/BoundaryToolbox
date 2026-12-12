@@ -116,6 +116,11 @@ if ($IncludeFirstLoadout -and $IncludePveLayers -and $Version -eq 'main') { $own
 if ($IncludeFirstLoadout -and $IncludePveLayers -and $Version -eq 'main') { $ownerModules += 'community-dusty-asteroids' }
 if ($IncludeNativeArchive) { $ownerModules += 'community-career-settlement' }
 if ($IncludePveLayers -and $IncludeFirstLoadout) { $ownerModules += 'community-party-spawn' }
+# 登舰作战（NavalBoarding / Museum）三项修复（自 19.20.71 移植）：空队补人、重复出生守卫、HUD 隔离。
+# 顺序固定，后一项的补丁锚在前一项插入的行上。
+if ($IncludePveLayers) { $ownerModules += 'naval-round-balance' }
+if ($IncludePveLayers) { $ownerModules += 'naval-spawn-single' }
+if ($IncludePveLayers) { $ownerModules += 'naval-hud-isolate' }
 foreach ($ownerModule in $ownerModules) {
     $moduleDirectory = Join-Path $kits $ownerModule
     $modulePatch = Join-Path $moduleDirectory 'main.patch'
@@ -154,6 +159,9 @@ if ($IncludeOwnerGameplay) { $marker += ' owner-gameplay=1' }
 if ($IncludeFirstLoadout) { $marker += ' first-loadout=1' }
 if ($IncludePveLayers) { $marker += ' pve-layers=1' }
 if ($IncludeNativeArchive) { $marker += ' archive=1' }
+if ($IncludePveLayers) { $marker += ' naval-balance=1' }
+if ($IncludePveLayers) { $marker += ' naval-spawn=1' }
+if ($IncludePveLayers) { $marker += ' naval-hud=1' }
 
 $serverPoint = 'ServerLog("[SERVER] Hooks installed.");'
 $clientPoint = 'InitClientHook();'

@@ -1,0 +1,20 @@
+diff --git a/ProjectReboundMainDLL/Client/AutoConnect.cpp b/ProjectReboundMainDLL/Client/AutoConnect.cpp
+index de556ed..711b4da 100644
+--- a/ProjectReboundMainDLL/Client/AutoConnect.cpp
++++ b/ProjectReboundMainDLL/Client/AutoConnect.cpp
+@@ -15,6 +15,7 @@
+ #include "../BrtInventory/SteamPersona.hpp"
+ #include "../BrtInventory/BotMenu.hpp"
+ #include "../BrtInventory/RoomCount.hpp"
++#include "../BrtInventory/NavalHudIsolate.hpp"
+ 
+ #include <atomic>
+ #include <chrono>
+@@ -202,6 +203,7 @@ void PumpPendingClientCommands()
+     if (localPlayer == nullptr)
+         return;
+ 
++    brt::naval_hud_isolate::ClientTick(world, localPlayer, 0.016f);
+     brt::bots::Menu(world, localPlayer);
+     brt::room_count::Client(world, localPlayer);
+     if (!loggedIn) return;
