@@ -10,6 +10,9 @@ param(
     [switch]$IncludeNativeArchive,
     [switch]$IncludeFirstLoadout,
     [switch]$IncludePveLayers,
+    # 仅用于本机覆盖工程默认的 v145；不传时行为与原来一致。
+    [string]$MSBuildPath = '',
+    [string]$PlatformToolset = '',
     [ValidatePattern('^[a-zA-Z0-9_-]{1,32}$')][string]$BuildLabel = 'live34'
 )
 $ErrorActionPreference = 'Stop'
@@ -116,6 +119,11 @@ if ($IncludeFirstLoadout -and $IncludePveLayers -and $Version -eq 'main') { $own
 if ($IncludeFirstLoadout -and $IncludePveLayers -and $Version -eq 'main') { $ownerModules += 'community-dusty-asteroids' }
 if ($IncludeNativeArchive) { $ownerModules += 'community-career-settlement' }
 if ($IncludePveLayers -and $IncludeFirstLoadout) { $ownerModules += 'community-party-spawn' }
+# 登舰作战（NavalBoarding / Museum）三项修复（自 19.20.71 移植）：空队补人、重复出生守卫、HUD 隔离。
+# 顺序固定，后一项的补丁锚在前一项插入的行上。
+if ($IncludePveLayers) { $ownerModules += 'naval-round-balance' }
+if ($IncludePveLayers) { $ownerModules += 'naval-spawn-single' }
+if ($IncludePveLayers) { $ownerModules += 'naval-hud-isolate' }
 foreach ($ownerModule in $ownerModules) {
     $moduleDirectory = Join-Path $kits $ownerModule
     $modulePatch = Join-Path $moduleDirectory 'main.patch'
@@ -154,6 +162,9 @@ if ($IncludeOwnerGameplay) { $marker += ' owner-gameplay=1' }
 if ($IncludeFirstLoadout) { $marker += ' first-loadout=1' }
 if ($IncludePveLayers) { $marker += ' pve-layers=1' }
 if ($IncludeNativeArchive) { $marker += ' archive=1' }
+if ($IncludePveLayers) { $marker += ' naval-balance=1' }
+if ($IncludePveLayers) { $marker += ' naval-spawn=1' }
+if ($IncludePveLayers) { $marker += ' naval-hud=1' }
 
 $serverPoint = 'ServerLog("[SERVER] Hooks installed.");'
 $clientPoint = 'InitClientHook();'
@@ -191,11 +202,22 @@ foreach ($file in $inputs) { if (!(Test-Path -LiteralPath (Join-Path $top $file)
 $manifest.translationUnits = $inputs
 $manifestPath = Join-Path $out 'build-manifest.json'
 $manifest | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $manifestPath -Encoding utf8
-$msbuild = 'C:\Program Files\Microsoft Visual Studio\2022\BuildTools\MSBuild\Current\Bin\MSBuild.exe'
-if (!(Test-Path -LiteralPath $msbuild)) { throw 'MSBuild is unavailable.' }
+$msbuild = $MSBuildPath
+if (!$msbuild -or !(Test-Path -LiteralPath $msbuild)) {
+    $msbuild = 'C:\Program Files\Microsoft Visual Studio\2022\BuildTools\MSBuild\Current\Bin\MSBuild.exe'
+}
+if (!(Test-Path -LiteralPath $msbuild)) {
+    $vswhere = 'C:\Program Files (x86)\Microsoft Visual Studio\Installer\vswhere.exe'
+    if (Test-Path -LiteralPath $vswhere) {
+        $msbuild = @(& $vswhere -latest -products * -requires Microsoft.Component.MSBuild -find 'MSBuild\**\Bin\MSBuild.exe' 2>$null) |
+            Where-Object { $_ -and (Test-Path -LiteralPath $_) } | Select-Object -First 1
+    }
+}
+if (!$msbuild -or !(Test-Path -LiteralPath $msbuild)) { throw 'MSBuild is unavailable.' }
 $binaryDirectory = Join-Path $out 'bin'
 $intermediateDirectory = Join-Path $out 'obj'
 $arguments = @($project, '/nologo', '/m:2', '/t:Build', '/p:Configuration=Release', '/p:Platform=x64', "/p:OutDir=$binaryDirectory\", "/p:IntDir=$intermediateDirectory\", '/v:minimal', '/clp:ErrorsOnly', '/fl', "/flp:logfile=$out\msbuild.log;verbosity=normal;encoding=UTF-8")
+if ($PlatformToolset) { $arguments += "/p:PlatformToolset=$PlatformToolset" }
 $manifest.command = @($msbuild) + $arguments
 $manifest | ConvertTo-Json -Depth 6 | Set-Content -LiteralPath $manifestPath -Encoding utf8
 & $msbuild @arguments

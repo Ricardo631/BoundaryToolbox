@@ -1,0 +1,73 @@
+diff --git a/ProjectReboundMainDLL/Hooking/ServerEventHooks.cpp b/ProjectReboundMainDLL/Hooking/ServerEventHooks.cpp
+index ba2f78d..1952d99 100644
+--- a/ProjectReboundMainDLL/Hooking/ServerEventHooks.cpp
++++ b/ProjectReboundMainDLL/Hooking/ServerEventHooks.cpp
+@@ -14,6 +14,7 @@
+ #include "../BrtInventory/BirthTrace.hpp"
+ #include "../BrtInventory/OwnerFieldMenu.hpp"
+ #include "../BrtInventory/Birth.hpp"
++#include "../BrtInventory/NavalSpawnSingle.hpp"
+ #include "../SDK/Engine_parameters.hpp"
+ #include "../BrtInventory/BotMobilityLoadout.hpp"
+ #include "../Config/Config.h"
+@@ -46,6 +47,28 @@ void ProcessEventHook(UObject *Object, UFunction *Function, void *Parms)
+     if (EventInfo.FullName == "Function ProjectBoundary.PBPlayerController.ServerConfirmRoleSelection")
+         BrtArchiveBeforeConfirm(Object, Parms);
+     brt::field_menu::ControllerEvent(Object, EventInfo.FullName);
++    // 登舰作战开赛时模式会再发一次出生请求；玩家已经握着自己角色的，吞掉这次请求。
++    if (Object && Parms && Object->IsA(APBGameMode::StaticClass()))
++    {
++        const std::string& event = EventInfo.FullName;
++        constexpr char plain[] = ".RestartPlayer";
++        constexpr char atStart[] = ".RestartPlayerAtPlayerStart";
++        constexpr size_t plainSize = sizeof(plain) - 1;
++        constexpr size_t startSize = sizeof(atStart) - 1;
++        const bool isPlain = event.size() > plainSize &&
++                             event.compare(event.size() - plainSize, plainSize, plain) == 0;
++        const bool isAtStart = event.size() > startSize &&
++                               event.compare(event.size() - startSize, startSize, atStart) == 0;
++        if (isPlain || isAtStart)
++        {
++            auto* target = isPlain
++                               ? static_cast<Params::GameModeBase_RestartPlayer*>(Parms)->NewPlayer
++                               : static_cast<Params::GameModeBase_RestartPlayerAtPlayerStart*>(Parms)->NewPlayer;
++            if (target && target->IsA(APBPlayerController::StaticClass()) &&
++                brt::naval_spawn_single::SwallowRestart(static_cast<APBPlayerController*>(target)))
++                return;
++        }
++    }
+     if (brt::airlock::DuplicateHatch(Object, EventInfo.FullName, Parms)) return;
+     if (brt::airlock::DuplicateTransit(Object, EventInfo.FullName, Parms)) return;
+     brt::airlock::Publish(Object, EventInfo.FullName, Parms);
+@@ -80,6 +103,11 @@ void ProcessEventHook(UObject *Object, UFunction *Function, void *Parms)
+             ServerDebugLog("Denied restart!");
+             return;
+         }
++        if (brt::naval_spawn_single::SwallowRestart(PBPlayerController))
++        {
++            ServerDebugLog("Denied naval restart (already spawned)!");
++            return;
++        }
+     }
+ 
+     // LateJoin: role-selection interception (CanPlayerSelectRole / CanSelectRole)
+diff --git a/ProjectReboundMainDLL/Hooking/ServerLogicHooks.cpp b/ProjectReboundMainDLL/Hooking/ServerLogicHooks.cpp
+index 2ab519b..e943d7a 100644
+--- a/ProjectReboundMainDLL/Hooking/ServerLogicHooks.cpp
++++ b/ProjectReboundMainDLL/Hooking/ServerLogicHooks.cpp
+@@ -20,6 +20,7 @@
+ #include "../Server/PlayerNaming.h"
+ #include "../Server/PvECamera.h"
+ #include "../BrtInventory/NavalRoundBalance.hpp"
++#include "../BrtInventory/NavalSpawnSingle.hpp"
+ 
+ #include <Windows.h>
+ 
+@@ -221,6 +222,7 @@ void TickFlushHook(UNetDriver *NetDriver, float DeltaTime)
+             brt::bot_shoulder::Tick(World);
+             if (World->AuthorityGameMode && World->AuthorityGameMode->IsA(APBGameMode::StaticClass()))
+                 brt::naval_round_balance::Tick(static_cast<APBGameMode*>(World->AuthorityGameMode), World);
++            brt::naval_spawn_single::Tick(World);
+         }
+     }
+ 

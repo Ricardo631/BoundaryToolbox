@@ -4,12 +4,12 @@ use std::{fs, io, os::windows::ffi::OsStrExt, path::{Path, PathBuf}};
 use uuid::Uuid;
 use windows::{Win32::Storage::FileSystem::{ReplaceFileW, REPLACE_FILE_FLAGS}, core::PCWSTR};
 
-pub(super) const SHA: &str = "4b6e5dafcbb45058ee5a9562cd2a12ea6ff50e067e8a806e40a17730d602ff36";
+pub(super) const SHA: &str = "ffbc86f85e866a906e2284040d0850c3efba6e908dadd77c3d19526f6d2e26a0";
 const RETAIL: &str = "181c49ffb522b3eb01014c84fd9d3a2a5c0b66ae80a6a6addff4bdd6f8125843";
 
 pub(super) fn validated_bundle(runtime: &Path, target: &Path) -> Result<PathBuf> {
-    let file = runtime.join("components/gameplay/live70/Payload.dll");
-    ensure!(hash(&file).context("未能读取随包玩法组件 components/gameplay/live70/Payload.dll。请完整解压玩家 ZIP，不要单独运行构建目录的 BRT.exe。")? == SHA,
+    let file = runtime.join("components/gameplay/live71a/Payload.dll");
+    ensure!(hash(&file).context("未能读取随包玩法组件 components/gameplay/live71a/Payload.dll。请完整解压玩家 ZIP，不要单独运行构建目录的 BRT.exe。")? == SHA,
         "随包玩法组件校验失败，请重新完整解压");
     ensure!(hash(&target.join(crate::core::GAME_EXE))? == RETAIL,
         "本包支持 Steam Build 14530908，请核对《边境》安装版本");
