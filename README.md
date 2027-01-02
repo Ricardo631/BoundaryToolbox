@@ -6,9 +6,9 @@ BRT 工具箱由 [teacateet](https://github.com/teacateet) 与 Codex 共同制�
 
 BRT 是为 Steam《边境》（Boundary）玩家制作的非官方 Windows 工具箱。它把社区组件安装、本机开房和原版大厅连在一起：你可以在大厅里选干员、调整配装，再用这套配装进入本机人机对局或好友房。压缩包不含游戏本体，需要先用拥有《边境》的 Steam 账号安装游戏。
 
-**[下载 Windows x64 玩家工具箱（ZIP，19.22.5 预览版）](https://github.com/teacateet/BoundaryToolbox/releases/download/v19.22.5/BRT-19.22.5-preview-win64.zip)** · [版本说明与校验值](https://github.com/teacateet/BoundaryToolbox/releases/tag/v19.22.5) · [玩家指南](docs/PLAYER_GUIDE.md) · [全部玩家版本](https://github.com/teacateet/BoundaryToolbox/releases)
+**[下载 Windows x64 玩家工具箱（ZIP，19.22.6 预览版）](https://github.com/teacateet/BoundaryToolbox/releases/download/v19.22.6/BRT-19.22.6-preview-win64.zip)** · [版本说明与校验值](https://github.com/teacateet/BoundaryToolbox/releases/tag/v19.22.6) · [玩家指南](docs/PLAYER_GUIDE.md) · [全部玩家版本](https://github.com/teacateet/BoundaryToolbox/releases)
 
-**[19.22.6 测试构建](docs/BRT-19.22.6.md)**：新增 Dusty 空场检查与陨石补生成，以及「设置 → 干员语音修复」（仅本机 PvE）。使用完整新版玩家包，并在「出发」重新安装社区环境。上方链接仍指向已发布的 19.22.5。
+**[19.22.6 公开预览版](docs/BRT-19.22.6.md)**：新增 Dusty 空场检查与陨石补生成，以及「设置 → 干员语音修复」（仅本机 PvE）。使用完整新版玩家包，并在「出发」重新安装社区环境。
 
 ## 开始一局本机人机
 
@@ -33,7 +33,7 @@ BRT 是为 Steam《边境》（Boundary）玩家制作的非官方 Windows 工�
 | 和朋友联机 | 支持实验性 Steam 房间（进入「联机 → Steam」按需开启监听，创建房间或粘贴 Lobby ID 加入）、固定好友房（含个人主副武器配装与 Party 私有配对）以及局域网直连。 |
 | 局内 Steam 昵称 | 按 Tab 打开比分板，本人姓名栏使用当前 Steam 会话的昵称；队友的公开昵称可用时显示，否则保留游戏原名。开启原版主播模式时保留匿名显示。 |
 
-[19.22.5 版本说明与校验值](https://github.com/teacateet/BoundaryToolbox/releases/tag/v19.22.5) · [19.22.5 更新说明](docs/BRT-19.22.5.md) · [玩家安装与联机指南](docs/PLAYER_GUIDE.md) · [CircularX 死亡换人的键鼠实测](docs/BRT-LIVE39.md)
+[19.22.6 版本说明与校验值](https://github.com/teacateet/BoundaryToolbox/releases/tag/v19.22.6) · [19.22.6 更新说明](docs/BRT-19.22.6.md) · [玩家安装与联机指南](docs/PLAYER_GUIDE.md) · [CircularX 死亡换人的键鼠实测](docs/BRT-LIVE39.md)
 
 ## 使用的社区项目
 
