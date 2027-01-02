@@ -151,6 +151,7 @@ impl AppController {
             .into(),
         );
         ui.set_launch_pve_server(app_prefs.launch_pve_server);
+        ui.set_pve_voice_repair(app_prefs.pve_voice_repair);
         ui.set_process_status_text(
             i18n::tr(
                 language,
@@ -272,6 +273,15 @@ impl AppController {
             let controller = Rc::clone(controller);
             app.on_language_changed(move |language| {
                 controller.borrow_mut().set_language(language);
+            });
+        }
+        {
+            let controller = Rc::clone(controller);
+            app.on_pve_voice_repair_changed(move |enabled| {
+                let mut controller = controller.borrow_mut();
+                controller.ui.set_pve_voice_repair(enabled);
+                controller.app_prefs.pve_voice_repair = enabled;
+                controller.save_app_prefs();
             });
         }
         {

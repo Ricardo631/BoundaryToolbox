@@ -9,7 +9,7 @@
  
  extern uintptr_t BaseAddress;
  extern LibReplicate* libReplicate;
-@@ -160,6 +162,12 @@
+@@ -160,5 +160,13 @@
                        Character->CurrentLeftLauncher || Character->CurrentRightLauncher ||
                        Character->CurrentMeleeWeapon))
          return;
@@ -19,6 +19,8 @@
 +            BrtBuildLoadoutHook.call<void>(Character, &*config);
 +            return;
 +        }
++    brt::player_dash::SpawnWindow jet(Config.IsPvE && brt::player_dash::NeedsWindow(
++        Character,Loadout ? static_cast<const FPBRoleNetworkConfig*>(Loadout) : nullptr));
      BrtBuildLoadoutHook.call<void>(Character, Loadout);
  }
  

@@ -6,7 +6,11 @@ BRT 工具箱由 [teacateet](https://github.com/teacateet) 与 Codex 共同制�
 
 BRT 是为 Steam《边境》（Boundary）玩家制作的非官方 Windows 工具箱。它把社区组件安装、本机开房和原版大厅连在一起：你可以在大厅里选干员、调整配装，再用这套配装进入本机人机对局或好友房。压缩包不含游戏本体，需要先用拥有《边境》的 Steam 账号安装游戏。
 
-**[下载 Windows x64 玩家工具箱（ZIP，19.22.4 预览版）](https://github.com/teacateet/BoundaryToolbox/releases/download/v19.22.4/BRT-19.22.4-preview-win64.zip)** · [版本说明与校验值](https://github.com/teacateet/BoundaryToolbox/releases/tag/v19.22.4) · [玩家指南](docs/PLAYER_GUIDE.md) · [全部玩家版本](https://github.com/teacateet/BoundaryToolbox/releases)
+**[下载 Windows x64 玩家工具箱（ZIP，19.22.6 预览版）](https://github.com/teacateet/BoundaryToolbox/releases/download/v19.22.6/BRT-19.22.6-preview-win64.zip)** · [版本说明与校验值](https://github.com/teacateet/BoundaryToolbox/releases/tag/v19.22.6) · [玩家指南](docs/PLAYER_GUIDE.md) · [全部玩家版本](https://github.com/teacateet/BoundaryToolbox/releases)
+
+**[19.22.6 公开预览版](docs/BRT-19.22.6.md)**：新增 Dusty 空场检查与陨石补生成，以及「设置 → 干员语音修复」（仅本机 PvE）。使用完整新版玩家包，并在「出发」重新安装社区环境。
+
+**源码版本**：复现玩家包请使用 [v19.22.6 标签](https://github.com/teacateet/BoundaryToolbox/tree/v19.22.6)。`main` 已合入该版本，并保留了[单人 PvE 进度与结算](integrations/profile-runtime/README.md)的开发代码；这部分不在已发布的 19.22.6 玩家包中。
 
 ## 开始一局本机人机
 
@@ -22,6 +26,7 @@ BRT 是为 Steam《边境》（Boundary）玩家制作的非官方 Windows 工�
 | --- | --- |
 | 安装与升级 | 工具箱识别 Steam 安装目录，校验随包的离线社区基础组件和玩法修复 `live71a`。升级已识别的旧版本会备份原 DLL，保留玩家配装和房间设置。从 19.21.0 起支持应用内检查并更新工具箱。 |
 | 从大厅进入对局 | 本机运行 Node.js 档案服务，把角色、武器和配件提供给原版大厅。支持原生人机选图、选模式与难度卡；玩家选好后，工具箱启动对应地图的社区专服，等房间就绪，再把这次匹配交给它。 |
+| 本机 PvE 机动 | 19.22.5 调整 AI 加速、钩索选点和分散集合，修复 J.E.T. 连续突进距离过短的问题。 |
 | 登舰作战（Museum）修复 | 19.22.4 并入三项登舰修复：开局无人机的局不再直接跳结算、拦掉开赛重复出生避免多出复制体、局内只保留一套 HUD。 |
 | 首次出生与死亡换人 | 首命把镜头交回角色；主枪已进背包但双手持续空闲时，才触发原有装备动作。死亡后按 Esc 换人，即使很快点下部署，客户端也会先记住已确认的干员。若角色迟迟没有出生，本机 PvE 专服核对本次部署并走原生复活流程；等本人接管角色后再恢复移动和转向。 |
 | 玩家与肩挂标敌 | 本机人机中，默认按 Z 标中敌人，或让侦察探针扫到敌人，对应职业图标会跟随目标，雷达平面上的圆点和高度线表示目标在自己的上方或下方。转身不会提前清掉有效标记；最后一个来源撤标后图标消失。运动感应器按原版规则给出范围警报。 |
@@ -30,7 +35,7 @@ BRT 是为 Steam《边境》（Boundary）玩家制作的非官方 Windows 工�
 | 和朋友联机 | 支持实验性 Steam 房间（进入「联机 → Steam」按需开启监听，创建房间或粘贴 Lobby ID 加入）、固定好友房（含个人主副武器配装与 Party 私有配对）以及局域网直连。 |
 | 局内 Steam 昵称 | 按 Tab 打开比分板，本人姓名栏使用当前 Steam 会话的昵称；队友的公开昵称可用时显示，否则保留游戏原名。开启原版主播模式时保留匿名显示。 |
 
-[19.22.4 版本说明与校验值](https://github.com/teacateet/BoundaryToolbox/releases/tag/v19.22.4) · [本版更新说明](docs/BRT-19.22.4.md) · [玩家安装与联机指南](docs/PLAYER_GUIDE.md) · [CircularX 死亡换人的键鼠实测](docs/BRT-LIVE39.md)
+[19.22.6 版本说明与校验值](https://github.com/teacateet/BoundaryToolbox/releases/tag/v19.22.6) · [19.22.6 更新说明](docs/BRT-19.22.6.md) · [玩家安装与联机指南](docs/PLAYER_GUIDE.md) · [CircularX 死亡换人的键鼠实测](docs/BRT-LIVE39.md)
 
 ## 使用的社区项目
 

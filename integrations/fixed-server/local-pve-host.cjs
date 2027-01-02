@@ -55,19 +55,58 @@ function isBirthLine(line) {
   return birthLines.some(pattern => pattern.test(message));
 }
 
-function roomJournal(write) {
+// 只记本次已加载的 Dusty 专服回执；count=0 也原样保留，不将动作名当成生成成功。
+function isDustyLine(line) {
+  if (line.length > 144 || /[\r\n\u2028\u2029]/.test(line)) return false;
+  const m = /^\[BRT-DUSTY\] server (?:existing|generated|pending|failed) seed=(-?\d{1,10}) nodes=(\d{1,10}) count=(\d{1,10}) collision=(\d{1,10}) layout=(\d{1,10})$/.exec(line);
+  return m && +m[1] >= -2147483648 && +m[1] <= 2147483647 &&
+    +m[2] <= 2147483647 && +m[3] <= 2147483647 && +m[4] <= 2147483647 && +m[5] <= 4294967295;
+}
+
+function roomJournal(write, map) {
   let remaining = 4096;
   // 配装日志到达上限后仍保留局终证据；只传固定事件名，不传引擎附带的数据。
   let remainingLifecycle = 32;
   const settlement = /^\[BRT-POSTMATCH\] (?:owner-confirmed|owner-unavailable|result-not-ready|result-archived|result-archive-unavailable|result-capture-unavailable|archive-invalid-data|archive-http-status=[45]\d\d|native-exit-sent)$/;
-  const lifecycle = (name) => {
-    if (remainingLifecycle > 0) { remainingLifecycle--; write('[SERVER_LIFECYCLE] ' + name); }
-  };
   function append(line) {
     if (remaining > 0) { remaining--; write(line); }
     else if (remaining === 0) { remaining--; write('[Launcher] Room event limit reached.'); }
   }
-  return line => {
+  // 对局内只累加枚举事件，不转发自由文本，不挤占开局与结算记录。
+  const moves = new Map();
+  let dashSamples = 0;
+  let dustyBudget = 0;
+  function flush() {
+    if (moves.size) append('[BRT-MOVE] ' + [...moves].map(([name,n])=>name+'='+n).join(' '));
+    moves.clear();
+  }
+  function resetRound(loadedDusty) {
+    flush();
+    dashSamples = 0;
+    dustyBudget = map === 'Dusty' && loadedDusty ? 16 : 0;
+  }
+  function lifecycle(name) {
+    // 有无 reason 的局终事件都先收尾，即便结算日志已达到上限。
+    if (name === 'match_end_detected') resetRound(false);
+    if (remainingLifecycle > 0) { remainingLifecycle--; write('[SERVER_LIFECYCLE] ' + name); }
+  }
+  function record(line) {
+    if (line.startsWith('[BRT-DUSTY]')) {
+      if (dustyBudget > 0 && isDustyLine(line)) {
+        dustyBudget--;
+        append(line);
+      }
+      return;
+    }
+    if (line.startsWith('[BRT-MOVE]')) {
+      const event = /^\[BRT-MOVE\] event=(route_begin|route_wait|route_retry|route_progress|route_arrived|route_expired|route_cancel|route_handoff|route_failed|form_slot|form_follow|runner_on|runner_enter|runner_stuck|run_press|run_retry|run_active|run_speed|run_rejected|hook_request|hook_locked|hook_progress|hook_miss)$/.exec(line);
+      if (event) moves.set(event[1],(moves.get(event[1]) || 0)+1);
+      return;
+    }
+    if (dashSamples < 96 && /^\[BRT-DASH\] stage=[012] ms=\d{1,4} travel=\d{1,5}$/.test(line)) {
+      dashSamples++;
+      return append(line);
+    }
     if (isBirthLine(line) || (line.length <= 420 && archiveLine.test(line))) return append(line);
     // 原服会在此行附上结束原因，只传递确认过的生命周期事件。
     if (line.startsWith('[SERVER_LIFECYCLE] match_end_detected reason=')) {
@@ -88,8 +127,11 @@ function roomJournal(write) {
     if (line.length > 512 || !(grappleObservation || ownerPreorder || /^\[SERVER\] (?:Map loaded: |Mode: |Port: )/.test(line) ||
         line === '[SERVER] Server is now listening.' || /^\[SERVER_LIFECYCLE\] [a-z_]+$/.test(line))) return;
     // 同图重新加载也要交给 BRT，使上一场的开赛状态失效。
+    if (line.startsWith('[SERVER] Map loaded: ')) resetRound(line === '[SERVER] Map loaded: Dusty');
     append(line);
-  };
+  }
+  record.flush = flush;
+  return record;
 }
 
 function gameEnvironment(parent, experimentalClass) {
@@ -130,11 +172,12 @@ function launch(values) {
   server.once('error', () => { write('[Launcher] Failed to launch server'); process.exitCode = 1; });
   server.once('spawn', () => write('[Launcher] Server launched. PID = ' + server.pid));
   // 就绪和开赛文字必须来自专服自身。日志不记录玩家发言、账号或参数。
-  const record = roomJournal(write);
+  const record = roomJournal(write, map);
   for (const pipe of [server.stdout, server.stderr]) {
     createInterface({input: pipe, crlfDelay: Infinity}).on('line', record);
   }
   server.once('close', code => {
+    record.flush();
     write('[Launcher] Server exited.'); fs.closeSync(fd);
     process.exitCode = code === 0 ? 0 : 1;
   });

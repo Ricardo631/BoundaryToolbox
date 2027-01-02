@@ -3,6 +3,7 @@
 #include "../SDK/Engine_classes.hpp"
 #include "../SDK/ProjectBoundary_classes.hpp"
 #include "../Logging/LogManager.h"
+#include "DustyRecovery.hpp"
 #include <algorithm>
 #include <chrono>
 #include <cmath>
@@ -39,48 +40,49 @@ inline Field Measure(ULevel* level) {
 
 inline APBMapRandomSpawnActor* Generator(UWorld* world) {
     for (auto* layer : world->StreamingLevels) {
-        if (!layer || !layer->LoadedLevel || !layer->LoadedLevel->bIsVisible) continue;
+        if (!layer || !layer->LoadedLevel || !layer->LoadedLevel->bIsVisible || !UKismetSystemLibrary::IsValid(layer->LoadedLevel)) continue;
         auto* level = layer->LoadedLevel;
         if (!level->Outer || level->Outer->GetName() != "Dusty-Art4") continue;
         for (auto* actor : level->Actors) {
             if (actor && actor->Class && actor->Class->GetName() == "BP_PBRandomSpawnMapActor_Child_C" &&
-                actor->IsA(APBMapRandomSpawnActor::StaticClass())) return static_cast<APBMapRandomSpawnActor*>(actor);
+                UKismetSystemLibrary::IsValid(actor) && actor->IsA(APBMapRandomSpawnActor::StaticClass())) return static_cast<APBMapRandomSpawnActor*>(actor);
         }
     }
     return nullptr;
 }
 
 inline void Tick(UWorld* world, bool server) {
-    using Clock = std::chrono::steady_clock;
-    static Clock::time_point next{}, since{};
-    static UWorld* previousWorld = nullptr;
-    static APBMapRandomSpawnActor* previous = nullptr;
-    static int observedSeed = 0;
-    static bool sent = false;
-    const auto now = Clock::now();
-    if (now < next) return;
-    next = now + std::chrono::seconds(1);
-    if (world != previousWorld) {
-        previousWorld = world;
+    using namespace std::chrono;
+    static steady_clock::time_point next{};
+    static UWorld* previousWorld{};
+    static APBMapRandomSpawnActor* previous{};
+    static int seed{};
+    static Recovery recovery;
+    const auto clock = steady_clock::now();
+    if (clock < next) return;
+    next = clock + seconds(1);
+    if (!world || !world->PersistentLevel || !world->GameState || world->GetName() != "Dusty") {
+        previousWorld = nullptr;
         previous = nullptr;
-        sent = false;
-    }
-    if (!world || !world->PersistentLevel || !world->GameState || world->GetName() != "Dusty") return;
-    // 场景始终由游戏自己的生成器建模，等当前世界的流式区域实际注册完毕后再补一次通知。
-    auto* actor = Generator(world);
-    if (!actor) { previous = nullptr; sent = false; return; }
-    if (actor != previous || actor->RandomSeed != observedSeed) {
-        previous = actor;
-        observedSeed = actor->RandomSeed;
-        since = now;
-        sent = false;
         return;
     }
-    if (sent || now - since < std::chrono::seconds(3) || !actor->AvailableVolumeDataAsset || !actor->RootComponent) return;
+
+    auto* actor = Generator(world);
+    if (!actor) { previous = nullptr; return; }
+    const auto now = duration_cast<milliseconds>(clock.time_since_epoch()).count();
+    if (world != previousWorld || actor != previous || actor->RandomSeed != seed) {
+        previousWorld = world;
+        previous = actor;
+        seed = actor->RandomSeed;
+        recovery.Bind(now);
+        return;
+    }
+    if (recovery.finished || now < recovery.due || !actor->RootComponent || !actor->AvailableVolumeDataAsset) return;
     int regions = 0;
-    for (auto* component : actor->RootComponent->AttachChildren)
-        if (component && component->IsA(UPBSphereComponent::StaticClass())) ++regions;
+    for (auto* c : actor->RootComponent->AttachChildren)
+        if (c && c->IsA(UPBSphereComponent::StaticClass())) ++regions;
     if (regions != 5) return;
+
     const auto log = [server, actor](const Field& f, const char* action) {
         const auto msg = std::string("[BRT-DUSTY] ") + (server ? "server " : "client ") + action +
             " seed=" + std::to_string(actor->RandomSeed) + " nodes=" + std::to_string(actor->AssetVolumeNodeArray.Num()) +
@@ -89,14 +91,41 @@ inline void Tick(UWorld* world, bool server) {
         if (server) ServerLog(msg); else ClientLog(msg);
     };
     auto field = Measure(world->PersistentLevel);
-    if (field.rocks) { sent = true; log(field, "existing"); return; }
-    // 精确绑定零售蓝图覆盖的事件，仅这个固定、无参数的关卡回调。
-    auto* ready = actor->Class->GetFunction("BP_PBRandomSpawnMapActor_C", "K2_RandomSeedReady");
-    if (!ready) return;
-    if (!actor->AssetVolumeNodeArray.Num() || !actor->AssetVolumeNodeIndexArray.Num()) actor->InitLoadAsset();
-    if (!actor->AssetVolumeNodeArray.Num() || actor->AssetVolumeNodeArray.Num() != actor->AssetVolumeNodeIndexArray.Num()) return;
-    sent = true;
-    actor->ProcessEvent(ready, nullptr);
-    log(Measure(world->PersistentLevel), "generated");
+    switch (recovery.Observe(now, field.rocks > 0)) {
+    case Step::Existing: log(field, "existing"); return;
+    case Step::Generated: log(field, "generated"); return;
+    case Step::Failed: log(field, "failed"); return;
+    case Step::Wait: return;
+    case Step::Inspect: break;
+    }
+
+    // 地图自行生成时不再干预；初始化也可能同步生成，下一次观测后再决定。
+    if (recovery.NeedsInitialize(actor->AssetVolumeNodeArray.Num(), actor->AssetVolumeNodeIndexArray.Num())) {
+        log(field, "pending");
+        actor->Initialize();
+        return;
+    }
+    if (!recovery.CanSpawn(actor->AssetVolumeNodeArray.Num(), actor->AssetVolumeNodeIndexArray.Num())) {
+        log(field, "pending");
+        return;
+    }
+    // 仅调用当前关卡蓝图的无参事件。旧版地图缺少该入口时保留原来的种子回调。
+    auto* spawn = actor->Class->GetFunction("BP_PBRandomSpawnMapActor_C", "SpawnFun");
+    if (!spawn) spawn = actor->Class->GetFunction("BP_PBRandomSpawnMapActor_Child_C", "SpawnFun");
+    if (spawn && KnownSpawnFrame(spawn->Size)) {
+        recovery.requested = true;
+        log(field, "pending");
+        const auto flag = UKismetStringLibrary::Conv_StringToName(L"LoadComplete");
+        UKismetSystemLibrary::SetBoolPropertyByName(actor, flag, true);
+        // 只支持已核对的地图事件，提供清零且对齐的存储；不假定未知版本兼容。
+        alignas(16) unsigned char frame[RetailSpawnFrame]{};
+        actor->ProcessEvent(spawn, frame);
+    } else if (auto* ready = actor->Class->GetFunction("BP_PBRandomSpawnMapActor_C", "K2_RandomSeedReady");
+        ready && ready->Size == 0) {
+        recovery.requested = true;
+        log(field, "pending");
+        actor->ProcessEvent(ready, nullptr);
+    }
+    // 不在蓝图回调后解引用旧 actor；下次从可见的关卡重新确认模型数。
 }
 }

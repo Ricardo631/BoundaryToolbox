@@ -376,10 +376,19 @@ impl InstallerCore {
 
     /// 根据用户选择启动客户端，必要时同时启动 PVE 服务端。
     pub fn launch(&self, target_win64: &Path, mode: LaunchMode) -> Result<String> {
+        self.launch_with_voice_repair(target_win64, mode, true)
+    }
+
+    pub fn launch_with_voice_repair(
+        &self,
+        target_win64: &Path,
+        mode: LaunchMode,
+        voice_repair: bool,
+    ) -> Result<String> {
         self.ensure_steam_ready_for_launch()?;
         match mode {
             LaunchMode::Pvp => self.launch_pvp(target_win64),
-            LaunchMode::Pve => self.launch_pve(target_win64),
+            LaunchMode::Pve => self.launch_pve(target_win64, voice_repair),
             LaunchMode::Join(endpoint) => self.launch_match_client(target_win64, endpoint),
         }
     }
@@ -503,7 +512,7 @@ impl InstallerCore {
     }
 
     /// 启动登录服务器、ProjectRebound 包装器、PVE 服务端和游戏客户端。
-    fn launch_pve(&self, target_win64: &Path) -> Result<String> {
+    fn launch_pve(&self, target_win64: &Path, voice_repair: bool) -> Result<String> {
         ensure_steam_game_idle()?;
         validate_win64_path(target_win64)?;
         let files = self.validate_launch_files(target_win64, LaunchMode::Pve)?;
@@ -511,7 +520,7 @@ impl InstallerCore {
         let core = self.clone();
         local_pve_lease::launch_pool(&self.installer_home, &files, |pipe, rules| {
             ensure_steam_game_idle()?;
-            game_client_command(target_win64, &files.game_exe, LaunchMode::Pve)
+            pve_client_command(target_win64, &files.game_exe, voice_repair)
                 .env(local_profile::RULES_ENV, rules)
                 .arg(format!("-pipe={pipe}"))
                 .spawn()
@@ -561,6 +570,27 @@ mod steam_idle_tests {
         assert!(!include_str!("../app/mod.rs").contains(".start_steam_listener()"));
         assert!(!include_str!("../app/messages.rs").contains(".start_steam_listener()"));
     }
+}
+
+fn pve_client_command(win64: &Path, game: &Path, voice_repair: bool) -> Command {
+    let mut command = game_client_command(win64, game, LaunchMode::Pve);
+    if !voice_repair {
+        command.arg("-BrtNoVoiceRepair");
+    }
+    command
+}
+
+#[cfg(test)]
+#[test]
+fn pve_voice_repair_only_adds_an_opt_out_argument() {
+    let dir = Path::new("Win64");
+    let exe = dir.join(GAME_EXE);
+    let args = |cmd: Command| cmd.get_args().map(|s| s.to_owned()).collect::<Vec<_>>();
+    let mut expected = args(game_client_command(dir, &exe, LaunchMode::Pve));
+    assert_eq!(args(pve_client_command(dir, &exe, true)), expected);
+    assert!(!expected.iter().any(|arg| arg == "-BrtNoVoiceRepair"));
+    expected.push("-BrtNoVoiceRepair".into());
+    assert_eq!(args(pve_client_command(dir, &exe, false)), expected);
 }
 
 fn game_client_command(win64: &Path, game: &Path, mode: LaunchMode) -> Command {

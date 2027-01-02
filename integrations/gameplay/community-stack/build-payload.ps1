@@ -132,6 +132,7 @@ if ($IncludePveLayers -and $IncludeFirstLoadout) {
     Copy-Item -LiteralPath $progressionHeader -Destination (Join-Path $top 'BrtInventory/ProgressionTables.hpp')
     $manifest.headers += [ordered]@{ path = 'community-progression-tables/ProgressionTables.hpp'; sha256 = (Get-FileHash -LiteralPath $progressionHeader).Hash.ToLowerInvariant() }
 }
+if ($IncludePveLayers -and $IncludeFirstLoadout -and $Version -eq 'main') { $ownerModules += 'community-local-voice' }
 foreach ($ownerModule in $ownerModules) {
     $moduleDirectory = Join-Path $kits $ownerModule
     $modulePatch = Join-Path $moduleDirectory 'main.patch'

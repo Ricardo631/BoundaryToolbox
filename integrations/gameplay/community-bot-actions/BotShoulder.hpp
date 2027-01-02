@@ -13,6 +13,7 @@
 #include "BotObjectiveRoute.hpp"
 #include "BotProbeBoundary.hpp"
 #include "BotFlank.hpp"
+#include "BotTeamMove.hpp"
 #include "BotAimCorrection.hpp"
 #include "PracticeRoster.hpp"
 #include "Airlock.hpp"
@@ -75,6 +76,13 @@ struct Seat {
     Time avoidUntil{}, progressSince{}, preferFallbackUntil{};
     unsigned approachAttempt{};
     bool practiceMoved{};
+    bool runSwitched{};
+    float ordinaryFly{}, appliedFly{};
+    bool sampledJet{};
+    Time runnerUntil{};
+    Identity leader{};
+    FVector formationGoal{};
+    Time formationUntil{};
 };
 inline bool Valid(UObject* o) { return o && UKismetSystemLibrary::IsValid(o); }
 inline bool CanUse(APBLauncher* l) {
@@ -182,7 +190,7 @@ struct Flank {
     FVector coverAt{}, contact{}, start{}, goal{};
     FVector earlierGoal{};
     Time supplied{}, until{}, nextTry{}, retry{};
-    bool progress{}, earlierSet{}, earlierReached{};
+    bool progress{}, earlierSet{}, earlierReached{}, waiting{};
     unsigned candidates{}, restarts{};
 };
 inline brt::bot_route::Vec Vec(FVector at) {return {at.X,at.Y,at.Z};}
@@ -227,21 +235,45 @@ inline bool SideRoute(UWorld* world, APBAIController* ai, APBCharacter* pawn, Se
             DistanceSq(ai->Blackboard->GetValueAsVector(MoveGoal()),team.goal)<10.f*10.f;
         const auto advance=brt::bot_flank::Progress(Vec(team.start),Vec(team.goal),Vec(from));
         if(team.life==seat.pawn && advance>=400.f && !team.progress){
+            ServerLog("[BRT-MOVE] event=route_progress");
             ServerLog(std::string("[BRT-BOT-POD] ")+level+" flank progress-cm="+std::to_string(int(advance))+" team="+std::to_string(teamNum));
             team.progress=true;
         }
-        if(available && team.life==seat.pawn && now<team.until && DistanceSq(from,team.goal)>450.f*450.f){
+        const bool arrived=team.life==seat.pawn && DistanceSq(from,team.goal)<=450.f*450.f;
+        bool rejected=false;
+        if(available && team.life==seat.pawn && now<team.until && !arrived){
             if(ours){
-                if(!boardOurs)SetFlankGoal(ai,team);
+                team.waiting=false;
+                // 新的原生目标优先，避免把已接管的移动任务改回去。
+                if(!boardOurs && Valid(ai->Blackboard) && ai->Blackboard->IsVectorValueSet(MoveGoal())){
+                    FinishFlank(team);
+                    ServerLog("[BRT-MOVE] event=route_handoff");
+                    return false;
+                }
+                if(!boardOurs && Valid(ai->Blackboard))SetFlankGoal(ai,team);
                 return true;
             }
             // 原版移动服务可以接手同一目标；补发次数有限，不能持续抢占原版任务。
-            if(boardOurs && ai->GetMoveStatus()==EPathFollowingStatus::Idle && now>=team.retry && team.restarts<2){
+            if(boardOurs && ai->GetMoveStatus()==EPathFollowingStatus::Idle && team.restarts<2){
+                if(now<team.retry){
+                    if(!team.waiting)ServerLog("[BRT-MOVE] event=route_wait");
+                    team.waiting=true;
+                    return true;
+                }
+                team.waiting=false;
                 ++team.restarts;team.retry=now+std::chrono::milliseconds(550);
+                ServerLog("[BRT-MOVE] event=route_retry");
                 if(ai->MoveToLocation(team.goal,300,false,true,false,false,{},false)==EPathFollowingRequestResult::RequestSuccessful)
                     return true;
+                rejected=true;
             }
         }
+        if(arrived)ServerLog("[BRT-MOVE] event=route_arrived");
+        else if(now>=team.until)ServerLog("[BRT-MOVE] event=route_expired");
+        else if(!available || !(team.life==seat.pawn))ServerLog("[BRT-MOVE] event=route_cancel");
+        else if(rejected || (boardOurs && team.restarts>=2 && ai->GetMoveStatus()==EPathFollowingStatus::Idle))
+            ServerLog("[BRT-MOVE] event=route_failed");
+        else ServerLog("[BRT-MOVE] event=route_handoff");
         if(ours && !seat.hook.serial)ai->StopMovement();
         if(boardOurs){
             if(team.earlierSet)ai->Blackboard->SetValueAsVector(MoveGoal(),team.earlierGoal);
@@ -273,6 +305,8 @@ inline bool SideRoute(UWorld* world, APBAIController* ai, APBCharacter* pawn, Se
         team.until=now+std::chrono::seconds(8);
         team.nextTry=now+std::chrono::seconds(10);
         team.retry=now+std::chrono::milliseconds(550);team.restarts=0;
+        team.waiting=false;
+        ServerLog("[BRT-MOVE] event=route_begin");
         team.earlierSet=ai->Blackboard->IsVectorValueSet(MoveGoal());
         team.earlierGoal=team.earlierSet?ai->Blackboard->GetValueAsVector(MoveGoal()):FVector{};
         team.earlierReached=ai->Blackboard->GetValueAsBool(MoveReached());
@@ -381,7 +415,10 @@ inline bool StaticAnchor(APBCharacter* pawn,APBCatchingModule* hook,FVector goal
     const auto rays=brt::bot_route::Rays({x,y,z});
     const float reach=(std::min)(length,range);float best=-1;
     static const auto profile=brt::bot_birth::Name("BlockAll");TArray<AActor*> omit{};
-    for(auto d:rays){
+    // 狭长舱道里斜向射线可能过早撞上近壁。仅在第一组无解时补四条小角度射线。
+    for(size_t i=0;i<9;++i){
+        if(i==5 && best>=0)break;
+        const auto d=i<5?rays[i]:brt::bot_route::Unit(brt::bot_route::Plus(rays[0],rays[i-4]));
         FHitResult hit{};
         if(!UKismetSystemLibrary::LineTraceSingleByProfile(pawn,start,{start.X+d.x*reach,start.Y+d.y*reach,start.Z+d.z*reach},
            profile,false,omit,EDrawDebugTrace::None,&hit,true,{},{},0) || !hit.bBlockingHit || hit.bStartPenetrating)continue;
@@ -399,7 +436,51 @@ inline bool StaticAnchor(APBCharacter* pawn,APBCatchingModule* hook,FVector goal
     }
     return best>=0;
 }
-inline void Maneuver(APBAIController* ai,APBCharacter* pawn,Seat& slot,bool busy,Time now) {
+// 导航按 MaxFlySpeed 限速。只在本次原生快移生效时借用角色自身的推进上限。
+inline void RestoreFlight(APBCharacter* pawn,Seat& seat) {
+    if(seat.appliedFly>0 && pawn->MovementConfig.MaxFlySpeed==seat.appliedFly)
+        pawn->MovementConfig.MaxFlySpeed=seat.ordinaryFly;
+    seat.appliedFly=0;
+}
+inline void EndRun(APBCharacter* pawn,Seat& seat) {
+    RestoreFlight(pawn,seat);
+    if(seat.runSwitched){
+        if(pawn->IsRunning())pawn->OnStopRunning();
+        pawn->FastMoveSwitch(false);
+        seat.runSwitched=false;
+    }
+    pawn->ReleaseFastMove();
+    seat.startedRun=false;
+}
+inline bool Regroup(APBAIController* ai, APBCharacter* buddy, Seat& slot,
+                    const std::array<Seat,32>& seats, Time now) {
+    const auto at=buddy->K2_GetActorLocation();
+    const auto leader=Id(buddy);
+    const auto forward=Vec(buddy->GetActorForwardVector()),right=Vec(buddy->GetActorRightVector());
+    for(unsigned n=0;n<4;++n){
+        const auto d=brt::team_move::Offset(forward,right,unsigned(slot.ai.index)+n);
+        const FVector point{at.X+d.x,at.Y+d.y,at.Z+d.z};
+        bool occupied=false;
+        for(const auto& peer:seats)if(!(peer.ai==slot.ai) && peer.leader==leader &&
+            peer.formationUntil>now && DistanceSq(peer.formationGoal,point)<450.f*450.f){occupied=true;break;}
+        if(occupied || !brt::bot_pod::WorldPoint(point.X,point.Y,point.Z))continue;
+        // 只接受完整导航，队友和目标点之间也要留出能通过的空间。
+        static const auto profile=brt::bot_birth::Name("Pawn");
+        TArray<AActor*> ignore{}; FHitResult hit{};
+        UKismetSystemLibrary::SphereTraceSingleByProfile(buddy,at,point,50.f,profile,false,ignore,
+            EDrawDebugTrace::None,&hit,true,{},{},0);
+        if(hit.bBlockingHit || hit.bStartPenetrating)continue;
+        if(ai->MoveToLocation(point,160,false,true,false,false,{},false)!=EPathFollowingRequestResult::RequestSuccessful)continue;
+        slot.leader=leader;slot.formationGoal=point;slot.formationUntil=now+std::chrono::seconds(8);
+        ServerLog("[BRT-MOVE] event=form_slot");
+        return true;
+    }
+    if(ai->MoveToActor(buddy,800,false,true,true,{},false)!=EPathFollowingRequestResult::RequestSuccessful)return false;
+    ServerLog("[BRT-MOVE] event=form_follow");
+    return true;
+}
+inline void Maneuver(APBAIController* ai,APBCharacter* pawn,Seat& slot,bool busy,Time now,
+                     const std::array<Seat,32>& seats,bool allowRegroup) {
     static const FName move=brt::bot_birth::Name("MoveTarget"), reached=brt::bot_birth::Name("bHasReachedGoal");
     if(slot.sampleMotion!=Time{} && now>=slot.sampleMotion){
         const auto v=pawn->GetVelocity();
@@ -422,11 +503,12 @@ inline void Maneuver(APBAIController* ai,APBCharacter* pawn,Seat& slot,bool busy
     const bool route=source!=brt::bot_pod::RouteSource::None;
     const auto pos=here, goal=source==brt::bot_pod::RouteSource::Blackboard?boardGoal:(route?segment:pos);
     // 仅恢复原生巡逻树已经选出的路点；不窥看敌人，也不替换正在运行的目标任务。
-    if(!route && !busy && !slot.held.serial && !slot.preparing.serial && !slot.hook.serial &&
+    if(!route && !busy && allowRegroup && !slot.held.serial && !slot.preparing.serial && !slot.hook.serial &&
        status==EPathFollowingStatus::Idle && Valid(ai->Blackboard) && now>=slot.nextPatrol){
         if(slot.idleSince==Time{})slot.idleSince=now;
         static const FName wp=brt::bot_birth::Name("CurrentWaypoint");
         auto* obj=ai->Blackboard->GetValueAsObject(wp);
+        bool resumed=false;
         if(Valid(obj) && obj->IsA(AWSWaypoint::StaticClass())){
             auto* dest=static_cast<AWSWaypoint*>(obj);auto id=Id(dest);
             if(!(id==slot.patrolWaypoint)){slot.patrolWaypoint=id;slot.patrolSince=now;}
@@ -434,13 +516,15 @@ inline void Maneuver(APBAIController* ai,APBCharacter* pawn,Seat& slot,bool busy
                !dest->IsActorBeingDestroyed() && pawn->GetDistanceTo(dest)>600 && ai->LineOfSightTo(dest,{},false)){
                 // 要求完整寻路，不以穿过障碍的直飞代替。
                 auto r=ai->MoveToActor(dest,250,false,true,true,{},false);
-                if(r==EPathFollowingRequestResult::RequestSuccessful)ServerLog("[BRT-BOT-POD] native patrol resumed");
-                slot.nextPatrol=now+std::chrono::seconds(8);
+                resumed=r==EPathFollowingRequestResult::RequestSuccessful;
+                if(resumed)ServerLog("[BRT-BOT-POD] native patrol resumed");
+                slot.nextPatrol=now+std::chrono::seconds(resumed?8:2);
             } else slot.nextPatrol=now+std::chrono::seconds(1);
         }else {
             slot.patrolWaypoint={};slot.nextPatrol=now+std::chrono::seconds(2);
-            if(now-slot.idleSince>=std::chrono::seconds(4)){
-                // 无战斗、无寻路、无原生巡逻点时归向最近的可见友方真人；不查询敌人位置。
+        }
+        if(!resumed && now-slot.idleSince>=std::chrono::seconds(4)){
+                // 也覆盖有巡逻点但长时间无法启动巡逻的情况。
                 auto* state=UGameplayStatics::GetGameState(pawn);APBCharacter* buddy=nullptr;float nearest=4500;
                 if(Valid(state) && state->PlayerArray.Num()<=64)
                     for(auto* ps:state->PlayerArray){
@@ -453,35 +537,82 @@ inline void Maneuver(APBAIController* ai,APBCharacter* pawn,Seat& slot,bool busy
                         if(mate->IsAlive() && d>1200 && d<nearest && ai->LineOfSightTo(mate,{},false)){buddy=mate;nearest=d;}
                     }
                 if(buddy){
-                    const auto r=ai->MoveToActor(buddy,800,false,true,true,{},false);
-                    if(r==EPathFollowingRequestResult::RequestSuccessful)ServerLog("[BRT-BOT-POD] friendly regroup accepted");
-                    slot.nextPatrol=now+std::chrono::seconds(8);
+                    const bool ok=Regroup(ai,buddy,slot,seats,now);
+                    slot.nextPatrol=now+std::chrono::seconds(ok?8:2);
                 }
+        }
+    } else if(route || busy || !allowRegroup || status!=EPathFollowingStatus::Idle){slot.patrolWaypoint={};slot.idleSince={};}
+    const auto v=pawn->GetVelocity(), f=pawn->GetActorForwardVector();
+    // 只在同一直路上把导航碎段合并用于判断机动距离，不改导航目标或移动输入方向。
+    auto horizon=goal;
+    const float segmentSq=DistanceSq(pos,segment);
+    const bool idleHands=!busy && !slot.held.serial && !slot.preparing.serial && !slot.hook.serial;
+    if(idleHands && hasSegment && segmentSq<1800.f*1800.f &&
+       (segmentSq<900.f*900.f || now>=slot.nextMotion)){
+        auto* path=ai->GetPathFollowingComponent();
+        if(Valid(path)){
+            const auto end=path->GetPathDestination();
+            const float dx=end.X-pos.X,dy=end.Y-pos.Y,dz=end.Z-pos.Z;
+            const float distance=dx*dx+dy*dy+dz*dz, along=dx*sx+dy*sy+dz*sz;
+            if(brt::bot_pod::WorldPoint(end.X,end.Y,end.Z) && distance>segmentSq && distance>=900.f*900.f &&
+               along>0 && along*along>0.95f*distance*segmentSq){
+                static const auto profile=brt::bot_birth::Name("Pawn");
+                const float radius=Valid(pawn->CapsuleComponent)?std::clamp(pawn->CapsuleComponent->GetScaledCapsuleRadius(),25.f,100.f):34.f;
+                FHitResult hit{}; TArray<AActor*> ignore{};
+                UKismetSystemLibrary::SphereTraceSingleByProfile(pawn,pos,end,radius,profile,false,ignore,EDrawDebugTrace::None,&hit,true,{},{},0);
+                if(!hit.bBlockingHit && !hit.bStartPenetrating)horizon=end;
             }
         }
-    } else if(route || busy || status!=EPathFollowingStatus::Idle){slot.patrolWaypoint={};slot.idleSince={};}
-    const auto v=pawn->GetVelocity(), f=pawn->GetActorForwardVector();
-    const float x=goal.X-pos.X,y=goal.Y-pos.Y,z=goal.Z-pos.Z;
+    }
+    const float x=horizon.X-pos.X,y=horizon.Y-pos.Y,z=horizon.Z-pos.Z;
     const float distSq=x*x+y*y+z*z,speedSq=v.X*v.X+v.Y*v.Y+v.Z*v.Z,dot=x*f.X+y*f.Y+z*f.Z;
     const bool blocked=busy || slot.held.serial || slot.preparing.serial || !route || !brt::bot_pod::WorldPoint(goal.X,goal.Y,goal.Z);
     const bool forward=slot.startedRun ? dot>0 && dot*dot>0.16f*distSq :
         brt::bot_pod::AlignedForModule(distSq,dot);
-    auto run=brt::bot_pod::FastMove(slot.startedRun,blocked,forward,distSq);
+    auto run=brt::bot_pod::FastMove(slot.startedRun,blocked || slot.hook.serial || pawn->IsInHookUsingState(),forward,distSq);
     if(slot.startedRun && pawn->IsRunning() && !slot.confirmedRun){
         slot.confirmedRun=true;
         ServerLog("[BRT-BOT-POD] fast move active");
+        ServerLog("[BRT-MOVE] event=run_active");
     }
     const bool runRejected=slot.startedRun && !pawn->IsRunning() &&
-        now-slot.runSince>=std::chrono::milliseconds(1300);
+        (slot.confirmedRun || now-slot.runSince>=std::chrono::milliseconds(1300));
     if(run==brt::bot_pod::RunInput::Release || runRejected){
-        pawn->ReleaseFastMove();slot.startedRun=false;
+        EndRun(pawn,slot);
+        if(runRejected && !slot.confirmedRun)ServerLog("[BRT-MOVE] event=run_rejected");
         slot.nextRun=now+std::chrono::seconds(runRejected?3:1);
         const float dx=pos.X-slot.runOrigin.X,dy=pos.Y-slot.runOrigin.Y,dz=pos.Z-slot.runOrigin.Z;
         ServerLog("[BRT-BOT-POD] fast move released held-ms="+std::to_string(std::chrono::duration_cast<std::chrono::milliseconds>(now-slot.runSince).count())+
             " travel-cm="+std::to_string(int(std::sqrt(dx*dx+dy*dy+dz*dz))));
     } else if(run==brt::bot_pod::RunInput::Press && !pawn->IsRunning() && now>=slot.nextRun){
+        ServerLog("[BRT-MOVE] event=run_press");
+        slot.sampledJet=false;
         pawn->PressFastMove();slot.startedRun=true;slot.confirmedRun=false;slot.runSince=now;slot.runOrigin=pos;
         slot.beforeMotion=speedSq;slot.sampleMotion=now+std::chrono::milliseconds(600);
+    } else if(run==brt::bot_pod::RunInput::Hold && !slot.confirmedRun && !slot.runSwitched &&
+              now-slot.runSince>=std::chrono::milliseconds(400) && !pawn->IsRunning()){
+        // AI 不一定有本地输入处理器。按下未确认时，仅对持续向前的这一段补一次原生开关。
+        slot.runSwitched=true;
+        pawn->FastMoveSwitch(true);
+        if(!pawn->IsRunning())pawn->OnStartRunning();
+        ServerLog("[BRT-MOVE] event=run_retry");
+    }
+    if(slot.startedRun && pawn->IsRunning()){
+        auto& mc=pawn->MovementConfig;
+        if(slot.appliedFly>0 && (mc.MaxFlySpeed!=slot.appliedFly || mc.MaxJetSpeed!=slot.appliedFly)){
+            // 装备或状态切换已重算上限，交还控制权，不能把新速度覆盖掉。
+            EndRun(pawn,slot);
+            slot.nextRun=now+std::chrono::seconds(1);
+            return;
+        }
+        if(!slot.sampledJet && slot.appliedFly>0 && speedSq>slot.ordinaryFly*slot.ordinaryFly*1.44f){
+            slot.sampledJet=true;
+            ServerLog("[BRT-MOVE] event=run_speed");
+        }
+        if(!slot.appliedFly && mc.MaxFlySpeed>0 && mc.MaxJetSpeed>mc.MaxFlySpeed && std::isfinite(mc.MaxJetSpeed)){
+            slot.ordinaryFly=mc.MaxFlySpeed;
+            mc.MaxFlySpeed=slot.appliedFly=mc.MaxJetSpeed;
+        }
     }
     auto* m=pawn->GetCurrentMobilityModule();
     if(Valid(m) && m->OwnerCharacter==pawn && now>=slot.nextModuleLog){
@@ -498,6 +629,7 @@ inline void Maneuver(APBAIController* ai,APBCharacter* pawn,Seat& slot,bool busy
         auto* h=static_cast<APBCatchingModule*>(m);
         if(h->CurrentHookStatus==EPBHookStatus::Locked && !slot.hookLocked){
             slot.hookLocked=true;slot.hookTracked=now;slot.hookOrigin=pos;slot.snapObserved=false;ServerLog("[BRT-BOT-POD] grapple locked");
+            ServerLog("[BRT-MOVE] event=hook_locked");
         }
         if(slot.hookLocked && pawn->IsSnapping())slot.snapObserved=true;
         if(brt::bot_pod::ReleaseGrapple(busy || slot.held.serial || slot.preparing.serial,
@@ -506,17 +638,25 @@ inline void Maneuver(APBAIController* ai,APBCharacter* pawn,Seat& slot,bool busy
             else if(h->CurrentHookStatus==EPBHookStatus::Launching)h->ServerRecycleHook();
             slot.hook={};
         } else if(h->CurrentHookStatus==EPBHookStatus::Ready || h->CurrentHookStatus==EPBHookStatus::Recycling)slot.hook={};
+        if(!slot.hookLocked && !slot.hook.serial)ServerLog("[BRT-MOVE] event=hook_miss");
         if(slot.hookLocked && !slot.hook.serial){
             const auto dx=pos.X-slot.hookOrigin.X,dy=pos.Y-slot.hookOrigin.Y,dz=pos.Z-slot.hookOrigin.Z;
             ServerLog("[BRT-BOT-POD] grapple interval locked-ms="+std::to_string(std::chrono::duration_cast<std::chrono::milliseconds>(now-slot.hookTracked).count())+
                       " travel-cm="+std::to_string(int(std::sqrt(dx*dx+dy*dy+dz*dz))));
             const auto distance=[&](FVector p){const float x=p.X-slot.hookGoal.X,y=p.Y-slot.hookGoal.Y,z=p.Z-slot.hookGoal.Z;return std::sqrt(x*x+y*y+z*z);};
+            if(slot.snapObserved && distance(slot.hookOrigin)-distance(pos)>=400.f)
+                ServerLog("[BRT-MOVE] event=hook_progress");
             ServerLog("[BRT-BOT-POD] grapple outcome snapped="+std::to_string(slot.snapObserved?1:0)+
                       " goal-progress-cm="+std::to_string(int(distance(slot.hookOrigin)-distance(pos))));
         }
         return;
     }
-    if(blocked || !brt::bot_pod::AlignedForModule(distSq,dot) || now<slot.nextMotion)return;
+    // 合并碎段仅服务于快移和钩索，其余机动模块仍按当前导航段判断。
+    const bool grapple=Valid(m) && m->IsA(APBCatchingModule::StaticClass());
+    const float directDot=(goal.X-pos.X)*f.X+(goal.Y-pos.Y)*f.Y+(goal.Z-pos.Z)*f.Z;
+    const bool aligned=grapple ? brt::bot_pod::AlignedForModule(distSq,dot) :
+                               brt::bot_pod::AlignedForModule(DistanceSq(goal,pos),directDot);
+    if(blocked || !aligned || now<slot.nextMotion)return;
     const bool canModule=Valid(m)&&m->OwnerCharacter==pawn&&m->bIsEnabled&&m->HasAuthority()&&!m->IsActivated();
     bool active=false;
     if(canModule && m->IsA(APBOverBoostModule::StaticClass()) && !static_cast<APBOverBoostModule*>(m)->bInCoolDown){
@@ -527,21 +667,13 @@ inline void Maneuver(APBAIController* ai,APBCharacter* pawn,Seat& slot,bool busy
         ServerLog(std::string("[BRT-BOT-POD] dash requested state-changed=")+(active?"1":"0"));
     } else if(canModule && m->IsA(APBCatchingModule::StaticClass())){
         auto* h=static_cast<APBCatchingModule*>(m);FPBCaughtData anchor{};
-        auto destination=goal;
-        auto* path=ai->GetPathFollowingComponent();
-        if(distSq<1800.f*1800.f && hasSegment && Valid(path)){
-            const auto end=path->GetPathDestination();
-            const float dx=end.X-pos.X,dy=end.Y-pos.Y,dz=end.Z-pos.Z;
-            const float distance=dx*dx+dy*dy+dz*dz, along=dx*x+dy*y+dz*z;
-            if(brt::bot_pod::WorldPoint(end.X,end.Y,end.Z) && distance>=1800.f*1800.f &&
-               along>0 && along*along>0.75f*distance*distSq)
-                destination=end;
-        }
+        const auto destination=horizon;
         if(!h->bIsInCoolDown && h->CurrentHookStatus==EPBHookStatus::Ready && !pawn->IsInHookUsingState() &&
            pawn->GetHasCatchingCooledDown() && StaticAnchor(pawn,h,destination,anchor)){
             h->ServerPrepareToLaunchHook();h->ServerLaunchHook(anchor);
             slot.hook=Id(h);slot.hookUntil=now+std::chrono::seconds(5);slot.hookLocked=false;slot.hookGoal=destination;active=true;
             ServerLog("[BRT-BOT-POD] grapple requested static-anchor");
+            ServerLog("[BRT-MOVE] event=hook_request");
         }
     }
     if(active){
@@ -683,6 +815,42 @@ inline const CapturePortal* CaptureApproach(APBCharacter* pawn,APBCapturableZone
     }
     return best;
 }
+// 跑点名额在可行动者中按距离挑选，短时保留当前职责。失败后的冷却只排除对应据点。
+inline std::array<brt::team_move::Pair,2> PickRunners(APBGameMode* mode,
+        const TArray<APBCapturableZoneV2*>& zones, const std::array<int,2>& teams,
+        const std::array<Seat,32>& seats, Time now) {
+    std::array<brt::team_move::Pair,2> result{};
+    if(zones.Num()<1 || zones.Num()>16)return result;
+    for(int i=0;i<mode->BotControllers.Num();++i){
+        auto* ai=mode->BotControllers[i];
+        if(!Valid(ai) || !ai->HasAuthority() || !Valid(ai->Blackboard))continue;
+        const int team=BotTeam(ai);
+        const int side=team==teams[0]?0:team==teams[1]?1:-1;
+        if(side<0)continue;
+        auto* base=ai->K2_GetPawn();
+        if(!Valid(base) || !base->IsA(APBCharacter::StaticClass()) || base->GetController()!=ai)continue;
+        auto* pawn=static_cast<APBCharacter*>(base);
+        auto* ps=pawn->PBPlayerState;
+        if(!pawn->IsAlive() || !Valid(ps) || !ps->bIsABot || !Valid(pawn->CurrentVehicle) ||
+           pawn->CurrentVehicle->OwningCharacter!=pawn || pawn->IsSnapping() || pawn->GetGameTimeSinceCreation()<1.f ||
+           brt::bot_pod::Damaged(pawn->GetAirTightnessPercentage()))continue;
+        const auto aid=Id(ai), life=Id(pawn);
+        const Seat* seat=nullptr;
+        for(const auto& s:seats)if(s.ai==aid && s.pawn==life){seat=&s;break;}
+        if(seat && (seat->held.serial || seat->preparing.serial || seat->hook.serial))continue;
+        const auto here=pawn->K2_GetActorLocation();
+        const auto camp=ps->GetCampID();
+        float best=1.e30f;
+        for(auto* z:zones){
+            if(!Valid(z) || !z->bIsActived || z->GetOccupationCampID()==camp)continue;
+            if(seat && seat->avoidUntil>now && seat->avoidId==Id(z))continue;
+            best=(std::min)(best,DistanceSq(here,z->K2_GetActorLocation()));
+        }
+        const bool same=seat && seat->objectiveRunner && now-seat->seen<std::chrono::seconds(1);
+        result[side].Offer(i,best,same && now<seat->runnerUntil,same);
+    }
+    return result;
+}
 inline void PracticeSteer(APBAIController* ai, APBCharacter* pawn, const TArray<APBCapturableZoneV2*>& zones,
                          Seat& slot, bool free, bool hasNavigation, bool usesHatches, Time now) {
     if(!free || !Valid(ai->Blackboard) || !Valid(pawn->PBPlayerState) || zones.Num()>16 ||
@@ -700,6 +868,7 @@ inline void PracticeSteer(APBAIController* ai, APBCharacter* pawn, const TArray<
         if(z->IsPlayerIn(pawn->PBPlayerState)){
             if(!(slot.enteredId==Id(z))){
                 slot.enteredId=Id(z);
+                ServerLog("[BRT-MOVE] event=runner_enter");
                 slot.approachAttempt=0;
                 ServerLog("[BRT-BOTS] objective overlap "+z->ZoneName.ToString()+" team="+std::to_string(BotTeam(ai)));
             }
@@ -732,6 +901,7 @@ inline void PracticeSteer(APBAIController* ai, APBCharacter* pawn, const TArray<
         slot.progressSince=now;slot.samplePosition=from;
     }
     if(now-slot.progressSince>std::chrono::seconds(12)){
+        ServerLog("[BRT-MOVE] event=runner_stuck");
         ++slot.approachAttempt;slot.objectiveId={};slot.avoidId=identity;
         slot.avoidUntil=now+std::chrono::seconds(3);return;
     }
@@ -821,8 +991,21 @@ inline void Tick(UWorld* world) {
     scan = now + std::chrono::milliseconds(200);
     brt::bot_probe::Tick(world);
     auto* mode = static_cast<APBGameMode*>(world->AuthorityGameMode);
-    if (mode->BotControllers.Num() <= 0 || mode->BotControllers.Num() > int(seats.size())) return;
     const auto roomId = Id(mode);
+    const bool activeRound=mode->IsRoundInProgress();
+    // 发生移交时仅归还速度，不给新控制器发送松键。
+    for(auto& seat:seats)if(seat.startedRun){
+        auto* old=static_cast<APBCharacter*>(FWeakObjectPtr{seat.pawn.index,seat.pawn.serial}.Get());
+        if(!Valid(old)){seat.startedRun=seat.runSwitched=false;seat.appliedFly=0;continue;}
+        auto* controller=old->GetController();
+        if(!Valid(old->PBPlayerState) || !old->PBPlayerState->bIsABot ||
+           !Valid(controller) || !(Id(controller)==seat.ai)){
+            RestoreFlight(old,seat);
+            seat.startedRun=seat.runSwitched=false;
+        }else if(!old->IsAlive() || !Valid(old->CurrentVehicle) || old->CurrentVehicle->OwningCharacter!=old ||
+                 !(room==roomId) || !activeRound || now-seat.seen>std::chrono::seconds(1))EndRun(old,seat);
+    }
+    if (mode->BotControllers.Num() <= 0 || mode->BotControllers.Num() > int(seats.size())) return;
     if (roomId.serial <= 0) return;
     if (!(room == roomId)) {
         seats={}; zoneState={}; reserved={}; teamIds={-1,-1}; nextRoster={}; nextTeamRecon={}; flanks={}; room=roomId;
@@ -835,7 +1018,7 @@ inline void Tick(UWorld* world) {
         hasNavigation=navigation.Num()>0;
     }
     TArray<APBCapturableZoneV2*> zones;
-    if(practice && mode->IsRoundInProgress()){
+    if(practice && activeRound){
         auto* manager=static_cast<UPBWorldManagerV2*>(USubsystemBlueprintLibrary::GetWorldSubsystem(mode,UPBWorldManagerV2::StaticClass()));
         if(Valid(manager))zones=manager->GetCapturableZoneArray();
         for(int i=0;i<zones.Num() && i<16;++i){
@@ -847,12 +1030,12 @@ inline void Tick(UWorld* world) {
             ServerLog("[BRT-BOTS] objective state "+z->ZoneName.ToString()+" owner="+std::to_string(prior.owner)+" occupying="+std::to_string(prior.occupant));
         }
     }
-    std::array<int,2> objectiveSeats{};
     const bool planRoster=now>=nextRoster;
     if(planRoster){
         nextRoster=now+std::chrono::seconds(1);
         PlanRoles(mode,reserved,teamIds);
     }
+    const auto runners=PickRunners(mode,zones,teamIds,seats,now);
     static const FName targetKey = UKismetStringLibrary::Conv_StringToName(L"TargetActor");
     static const FName aimKey = UKismetStringLibrary::Conv_StringToName(L"bIsNearlyAimed");
     TArray<AActor*> stations;
@@ -967,7 +1150,11 @@ inline void Tick(UWorld* world) {
         const bool wounded=brt::bot_pod::Damaged(pawn->GetAirTightnessPercentage());
         const bool available=quiet && !sensed && !wounded && !slot->held.serial && !slot->preparing.serial;
         // 据点模式中每队保留两名跑点位，移动时继续使用原生射击、索敌、受伤和碰撞判断。
-        const bool runner=practice && zones.Num()>0 && teamSlot>=0 && teamSlot<2 && objectiveSeats[teamSlot]++<2 && !pawn->IsSnapping();
+        const bool runner=practice && teamSlot>=0 && runners[teamSlot].Selected(i);
+        if(runner && !slot->objectiveRunner){
+            ServerLog("[BRT-MOVE] event=runner_on");
+            slot->runnerUntil=now+std::chrono::seconds(4);
+        }
         slot->objectiveRunner=runner;
         bool flanking=false;
         if(teamSlot>=0){
@@ -977,9 +1164,11 @@ inline void Tick(UWorld* world) {
             }
             flanking=SideRoute(world,ai,pawn,*slot,flank,team,available && !runner && !damageAlert,now,level);
         }
+        if(runner && slot->followingMark)ApproachMark(ai,pawn,*slot,{},false,now);
         if(!flanking && !runner)ApproachMark(ai,pawn,*slot,mark,available,now);
-        Maneuver(ai,pawn,*slot,runner || aimed || gunBusy,now);
-        if(usesHatches && available && !slot->hook.serial && mode->IsRoundInProgress())
+        Maneuver(ai,pawn,*slot,runner || aimed || gunBusy || !activeRound || (flanking && flanks[teamSlot].waiting),now,
+                 seats,available && !flanking && !mark && !damageAlert && !pawn->IsSnapping());
+        if(usesHatches && available && !slot->hook.serial && activeRound)
             MovingRouteHatch(ai,pawn,*slot,now);
         if(practice)PracticeSteer(ai,pawn,zones,*slot,(runner || (available && !flanking && !mark && !damageAlert)) && !slot->hook.serial,hasNavigation,usesHatches,now);
         if (slot->held.serial) {
