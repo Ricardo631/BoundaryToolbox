@@ -8,7 +8,7 @@ BRT 是为 Steam《边境》（Boundary）玩家制作的非官方 Windows 工�
 
 **[下载 Windows x64 玩家工具箱（ZIP，19.22.5 预览版）](https://github.com/teacateet/BoundaryToolbox/releases/download/v19.22.5/BRT-19.22.5-preview-win64.zip)** · [版本说明与校验值](https://github.com/teacateet/BoundaryToolbox/releases/tag/v19.22.5) · [玩家指南](docs/PLAYER_GUIDE.md) · [全部玩家版本](https://github.com/teacateet/BoundaryToolbox/releases)
 
-**19.22.6 测试构建**：新增 Dusty 空场检查与陨石补生成，以及「设置 → 干员语音修复」（仅本机 PvE）。使用完整新版玩家包，并在「出发」重新安装社区环境。上方链接仍指向已发布的 19.22.5。
+**[19.22.6 测试构建](docs/BRT-19.22.6.md)**：新增 Dusty 空场检查与陨石补生成，以及「设置 → 干员语音修复」（仅本机 PvE）。使用完整新版玩家包，并在「出发」重新安装社区环境。上方链接仍指向已发布的 19.22.5。
 
 ## 开始一局本机人机
 
