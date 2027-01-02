@@ -55,7 +55,15 @@ function isBirthLine(line) {
   return birthLines.some(pattern => pattern.test(message));
 }
 
-function roomJournal(write) {
+// 只记本次已加载的 Dusty 专服回执；count=0 也原样保留，不将动作名当成生成成功。
+function isDustyLine(line) {
+  if (line.length > 144 || /[\r\n\u2028\u2029]/.test(line)) return false;
+  const m = /^\[BRT-DUSTY\] server (?:existing|generated|pending|failed) seed=(-?\d{1,10}) nodes=(\d{1,10}) count=(\d{1,10}) collision=(\d{1,10}) layout=(\d{1,10})$/.exec(line);
+  return m && +m[1] >= -2147483648 && +m[1] <= 2147483647 &&
+    +m[2] <= 2147483647 && +m[3] <= 2147483647 && +m[4] <= 2147483647 && +m[5] <= 4294967295;
+}
+
+function roomJournal(write, map) {
   let remaining = 4096;
   function append(line) {
     if (remaining > 0) { remaining--; write(line); }
@@ -64,11 +72,19 @@ function roomJournal(write) {
   // 对局内只累加枚举事件，不转发自由文本，不挤占开局与结算记录。
   const moves = new Map();
   let dashSamples = 0;
+  let dustyBudget = 0;
   function flush() {
     if (moves.size) append('[BRT-MOVE] ' + [...moves].map(([name,n])=>name+'='+n).join(' '));
     moves.clear();
   }
   function record(line) {
+    if (line.startsWith('[BRT-DUSTY]')) {
+      if (dustyBudget > 0 && isDustyLine(line)) {
+        dustyBudget--;
+        append(line);
+      }
+      return;
+    }
     if (line.startsWith('[BRT-MOVE]')) {
       const event = /^\[BRT-MOVE\] event=(route_begin|route_wait|route_retry|route_progress|route_arrived|route_expired|route_cancel|route_handoff|route_failed|form_slot|form_follow|runner_on|runner_enter|runner_stuck|run_press|run_retry|run_active|run_speed|run_rejected|hook_request|hook_locked|hook_progress|hook_miss)$/.exec(line);
       if (event) moves.set(event[1],(moves.get(event[1]) || 0)+1);
@@ -91,6 +107,7 @@ function roomJournal(write) {
     if (line === '[SERVER_LIFECYCLE] match_end_detected' || line.startsWith('[SERVER] Map loaded: ')) {
       flush();
       dashSamples = 0;
+      dustyBudget = map === 'Dusty' && line === '[SERVER] Map loaded: Dusty' ? 16 : 0;
     }
     append(line);
   }
@@ -136,7 +153,7 @@ function launch(values) {
   server.once('error', () => { write('[Launcher] Failed to launch server'); process.exitCode = 1; });
   server.once('spawn', () => write('[Launcher] Server launched. PID = ' + server.pid));
   // 就绪和开赛文字必须来自专服自身。日志不记录玩家发言、账号或参数。
-  const record = roomJournal(write);
+  const record = roomJournal(write, map);
   for (const pipe of [server.stdout, server.stderr]) {
     createInterface({input: pipe, crlfDelay: Infinity}).on('line', record);
   }

@@ -1,4 +1,5 @@
 import { ComboBox } from "std-widgets.slint";
+import { OptionSwitch } from "../components/controls.slint";
 import { Workbench, Heading, Divider, Caption, Value, Field, Command } from "../components/workbench.slint";
 import { I18n } from "../i18n.slint";
 
@@ -15,6 +16,8 @@ export component SettingsPage inherits Workbench {
     in property <bool> feedback_copied;
     in property <int> language_mode;
     callback language_changed(int);
+    in property <bool> pve_voice_repair;
+    callback pve_voice_repair_changed(bool);
     callback copy_feedback_clicked();
     callback open_logs_clicked();
     callback check_updates_clicked();
@@ -30,6 +33,15 @@ export component SettingsPage inherits Workbench {
             current-index: root.language_mode + 1;
             selected(_) => { root.language_changed(self.current-index - 1); }
         }
+    }
+    Divider {}
+    OptionSwitch {
+        checked: root.pve_voice_repair;
+        enabled: !root.busy;
+        on-label: I18n.tr("干员语音修复", "Operator voice repair", "オペレーター音声の修正");
+        off-label: self.on-label;
+        sub: I18n.tr("仅本机 PvE · 下次启动大厅时生效", "Local PvE only · Applies on next lobby launch", "ローカル PvE のみ · 次回ロビー起動時に反映");
+        toggled(value) => { root.pve_voice_repair_changed(value); }
     }
     Divider {}
     Caption { text: I18n.tr("问题反馈", "Feedback", "フィードバック"); }

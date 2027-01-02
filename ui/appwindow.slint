@@ -56,6 +56,7 @@ export component AppWindow inherits Window {
     in property <string> release-version;
     in-out property <string> status_text: I18n.tr("准备就绪", "Ready", "準備完了");
     in-out property <bool> launch_pve_server: false;
+    in-out property <bool> pve_voice_repair: true;
     in-out property <string> process_status_text: I18n.tr("运行进程：未检测", "Runtime processes: not checked", "実行中プロセス: 未確認");
     in-out property <string> system_status_text: I18n.tr("系统检查：未检测", "System check: not checked", "システムチェック: 未確認");
     in-out property <bool> system_status_warning: false;
@@ -127,6 +128,7 @@ export component AppWindow inherits Window {
     callback uninstall_clicked();
     callback launch_client_clicked();
     callback launch_pve_server_changed(value: bool);
+    callback pve_voice_repair_changed(value: bool);
     callback detect_processes_clicked();
     callback stop_processes_clicked();
     callback stop_port_process_clicked(protocol: string, port: int, pid: int);
@@ -325,6 +327,8 @@ export component AppWindow inherits Window {
                     feedback_group: root.feedback_group;
                     feedback_copied: root.feedback_copied;
                     language_mode: root.language_mode;
+                    pve_voice_repair: root.pve_voice_repair;
+                    pve_voice_repair_changed(value) => { root.pve_voice_repair_changed(value); }
                     language_changed(value) => { root.language_changed(value); }
                     copy_feedback_clicked => { root.copy_feedback_clicked(); }
                     github_proxy_text <=> root.github_proxy_text;

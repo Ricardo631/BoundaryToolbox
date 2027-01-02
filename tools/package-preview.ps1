@@ -19,7 +19,7 @@ $template = Get-Content -LiteralPath (Join-Path $PSScriptRoot 'player-guide.temp
 if (!$template.Contains('<!--GUIDE-->') -or !$body.Contains('<table>')) { throw 'Unexpected player guide markup' }
 [IO.File]::WriteAllText($guidePath, $template.Replace('<!--GUIDE-->', $body), [Text.UTF8Encoding]::new($false))
 $files = [ordered]@{'BRT.exe' = $exe.FullName; $guide = $guidePath}
-if ($version -ne '19.22.5' -or !$SteamLinkDirectory) { throw '19.22.5 requires Boundary Steam Link.' }
+if ($version -ne '19.22.6' -or !$SteamLinkDirectory) { throw '19.22.6 requires Boundary Steam Link.' }
 $pin = (Get-Content -LiteralPath (Join-Path $root 'tools/live71a.sha256') -Raw).Trim()
 if (!$Live71aComponent -or (Get-FileHash -LiteralPath $Live71aComponent).Hash -ne $pin) { throw 'Invalid live71a component.' }
 $files['components/gameplay/live71a/Payload.dll'] = (Resolve-Path -LiteralPath $Live71aComponent).Path

@@ -25,6 +25,11 @@ fn default_language_preference() -> i32 {
     crate::app::i18n::LANGUAGE_AUTO
 }
 
+// 旧版配置没有此字段，升级后与首次安装一样默认启用。
+fn default_pve_voice_repair() -> bool {
+    true
+}
+
 /// 整个工具箱的应用级偏好设置。
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub(crate) struct AppPrefs {
@@ -38,6 +43,8 @@ pub(crate) struct AppPrefs {
     pub network_proxy_url: String,
     #[serde(default)]
     pub launch_pve_server: bool,
+    #[serde(default = "default_pve_voice_repair")]
+    pub pve_voice_repair: bool,
     #[serde(default)]
     pub tutorial_completed: bool,
 }
@@ -50,6 +57,7 @@ impl Default for AppPrefs {
             github_proxy_prefix: default_github_proxy_prefix(),
             network_proxy_url: String::new(),
             launch_pve_server: false,
+            pve_voice_repair: default_pve_voice_repair(),
             tutorial_completed: false,
         }
     }
@@ -124,6 +132,23 @@ impl AppPrefs {
             self.language = crate::app::i18n::LANGUAGE_AUTO;
         }
         self.language_default_migrated = true;
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn voice_repair_defaults_on_and_preserves_opt_out() -> Result<()> {
+        assert!(AppPrefs::default().pve_voice_repair);
+        let mut prefs: AppPrefs = serde_json::from_str(r#"{"launch_pve_server":true}"#)?;
+        assert!(prefs.pve_voice_repair);
+        prefs.pve_voice_repair = false;
+        let saved: AppPrefs = serde_json::from_str(&serde_json::to_string(&prefs)?)?;
+        assert!(!saved.pve_voice_repair);
+        assert!(saved.launch_pve_server);
+        Ok(())
     }
 }
 

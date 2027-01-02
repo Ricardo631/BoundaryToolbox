@@ -621,6 +621,7 @@ impl AppController {
         conflicts: Vec<PortConflict>,
     ) {
         let epoch = LAUNCH_EPOCH.fetch_add(1, Ordering::Relaxed) + 1;
+        let voice_repair = self.app_prefs.pve_voice_repair;
         let stop = self.stop_background.clone();
         let ui = self.ui.as_weak();
         self.ui.set_busy(true);
@@ -659,7 +660,7 @@ impl AppController {
                         );
                     }
                 }
-                core.launch(&target, mode)
+                core.launch_with_voice_repair(&target, mode, voice_repair)
             })();
 
             match result {

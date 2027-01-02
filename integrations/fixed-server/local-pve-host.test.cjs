@@ -40,3 +40,44 @@ test('reject malformed dash samples and reset the per-round limit', () => {
   assert.equal(lines.length, 98);
   assert.equal(lines.at(-1), sample);
 });
+
+const dustyMap = '[SERVER] Map loaded: Dusty';
+const dustySample = '[BRT-DUSTY] server generated seed=-2147483648 nodes=36581 count=0 collision=0 layout=4294967295';
+
+test('log Dusty diagnostics only for the matching configured and loaded map', () => {
+  for (const map of [undefined, 'MiniFarm', 'Dusty']) {
+    const lines = [];
+    const record = roomJournal(line => lines.push(line), map);
+    record(dustySample);
+    record(dustyMap);
+    const receipts = ['existing', 'generated', 'pending', 'failed'].map(action =>
+      dustySample.replace('generated', action));
+    receipts.forEach(record);
+    record('[SERVER_LIFECYCLE] match_end_detected reason=done');
+    record(dustySample);
+    record(dustyMap);
+    record('[SERVER] Map loaded: MiniFarm');
+    record(dustySample);
+    assert.deepEqual(lines, [dustyMap, ...(map === 'Dusty' ? receipts : []),
+      '[SERVER_LIFECYCLE] match_end_detected', dustyMap, '[SERVER] Map loaded: MiniFarm']);
+  }
+});
+
+test('reject non-server, malformed and oversized Dusty receipts; bound logs per map load', () => {
+  const lines = [];
+  const record = roomJournal(line => lines.push(line), 'Dusty');
+  record(dustyMap);
+  for (const suffix of ['\r', '\n', '\u2028', '\u2029', '\n[SERVER_LIFECYCLE] match_started',
+    ' player=123', ' '.repeat(200)]) record(dustySample + suffix);
+  for (const [from, to] of [['server', 'client'], ['generated', 'unknown'], ['-2147483648', '-2147483649'],
+    ['-2147483648', '2147483648'], ['nodes=36581', 'nodes=-1'], ['36581', '2147483648'],
+    ['count=0', 'count=1.5'], ['collision=0', 'collision=-1'], ['4294967295', '4294967296'],
+    ['4294967295', '0'.repeat(11)], ['count=0 ', '']]) record(dustySample.replace(from, to));
+  assert.deepEqual(lines, [dustyMap]);
+  for (let i = 0; i < 5000; i++) record(dustySample);
+  record(dustyMap);
+  record(dustySample);
+  record('[SERVER_LIFECYCLE] match_started');
+  assert.deepEqual(lines, [dustyMap, ...Array(16).fill(dustySample), dustyMap, dustySample,
+    '[SERVER_LIFECYCLE] match_started']);
+});

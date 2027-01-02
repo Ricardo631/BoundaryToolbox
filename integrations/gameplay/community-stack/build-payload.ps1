@@ -124,6 +124,7 @@ if ($IncludePveLayers -and $IncludeFirstLoadout) { $ownerModules += 'community-p
 if ($IncludePveLayers) { $ownerModules += 'naval-round-balance' }
 if ($IncludePveLayers) { $ownerModules += 'naval-spawn-single' }
 if ($IncludePveLayers) { $ownerModules += 'naval-hud-isolate' }
+if ($IncludePveLayers -and $IncludeFirstLoadout -and $Version -eq 'main') { $ownerModules += 'community-local-voice' }
 foreach ($ownerModule in $ownerModules) {
     $moduleDirectory = Join-Path $kits $ownerModule
     $modulePatch = Join-Path $moduleDirectory 'main.patch'

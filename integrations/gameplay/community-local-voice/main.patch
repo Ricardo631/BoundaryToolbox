@@ -1,0 +1,19 @@
+diff --git a/ProjectReboundMainDLL/Client/AutoConnect.cpp b/ProjectReboundMainDLL/Client/AutoConnect.cpp
+--- a/ProjectReboundMainDLL/Client/AutoConnect.cpp
++++ b/ProjectReboundMainDLL/Client/AutoConnect.cpp
+@@ -16,6 +16,7 @@
+ #include "../BrtInventory/BotMenu.hpp"
+ #include "../BrtInventory/RoomCount.hpp"
+ #include "../BrtInventory/NavalHudIsolate.hpp"
++#include "../BrtInventory/LocalVoice.hpp"
+
+ #include <atomic>
+ #include <chrono>
+@@ -212,6 +213,7 @@ void PumpPendingClientCommands()
+     brt::steam_names::Tick(world, localPlayer);
+     BrtDeathMenu::Tick(world, localPlayer);
+     BrtFirstEquip::Tick(world, localPlayer);
++    brt::voice::Tick(world, localPlayer);
+
+     const auto now = std::chrono::steady_clock::now();
+     bool enterRange = false;
